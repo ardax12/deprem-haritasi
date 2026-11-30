@@ -1751,12 +1751,27 @@ body {
     justify-content: space-between;
   }
 
-  /* Compact 2-column grid for mobile filter bar */
+  /* Collapsible mobile filter drawer — collapsed by default so map/list stay prominent */
+  .btn-mobile-filter-toggle {
+    display: inline-flex;
+  }
+
   .filter-bar {
+    display: none;
+  }
+
+  .filter-bar.filter-bar-mobile-open {
     display: grid;
     grid-template-columns: 1fr 1fr;
     gap: 8px;
     padding: 8px 12px;
+    border-top: 1px solid var(--border-color);
+  }
+
+  .source-health-popover {
+    left: 0;
+    right: auto;
+    width: min(320px, calc(100vw - 28px));
   }
 
   .filter-group-grow {
@@ -2689,4 +2704,418 @@ body {
   margin-top: 18px;
 }
 
+/* =====================================================================
+   PHASE 4 — SISMIK RADAR UX, ACCESSIBILITY & INSIGHTS
+   ===================================================================== */
 
+/* Skip-to-content link (visible on keyboard focus) */
+.skip-link {
+  position: fixed;
+  top: 8px;
+  left: 8px;
+  z-index: 2000;
+  background-color: #2563eb;
+  color: #ffffff;
+  font-size: 0.875rem;
+  font-weight: 700;
+  padding: 8px 14px;
+  border-radius: 6px;
+  border: 1px solid #93c5fd;
+  text-decoration: none;
+  transform: translateY(-160%);
+  transition: transform 0.12s ease;
+}
+
+.skip-link:focus,
+.skip-link:focus-visible {
+  transform: translateY(0);
+}
+
+/* Compact persistent disclaimer banner */
+.header-disclaimer-compact {
+  padding: 3px 16px;
+  font-size: 0.75rem;
+}
+
+.disclaimer-text-compact {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Per-source health popover & interactive status badge */
+.status-indicators {
+  position: relative;
+  flex-wrap: wrap;
+}
+
+.badge-trigger {
+  cursor: pointer;
+  gap: 5px;
+  font-family: inherit;
+  transition: filter 0.15s ease, transform 0.1s ease;
+}
+
+.badge-trigger:hover {
+  filter: brightness(1.12);
+}
+
+.badge-trigger:active {
+  transform: scale(0.97);
+}
+
+.badge-caret {
+  font-size: 0.6875rem;
+  opacity: 0.85;
+}
+
+.source-health-popover {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  width: 320px;
+  max-width: calc(100vw - 24px);
+  background-color: var(--surface-color);
+  border: 1px solid var(--border-card);
+  border-radius: 10px;
+  padding: 12px 14px;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.55);
+  z-index: 1200;
+  color: var(--text-main);
+}
+
+.source-popover-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: 8px;
+  margin-bottom: 8px;
+  border-bottom: 1px solid var(--border-color);
+  font-size: 0.875rem;
+}
+
+.btn-popover-close {
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--text-muted);
+  border-radius: 6px;
+  min-width: 30px;
+  min-height: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  font-size: 0.875rem;
+}
+
+.btn-popover-close:hover {
+  color: var(--text-main);
+  background-color: var(--surface-card);
+  border-color: var(--border-card);
+}
+
+.source-popover-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.source-popover-item {
+  background-color: var(--surface-card);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.source-popover-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.source-popover-name {
+  font-size: 0.8125rem;
+  font-weight: 700;
+  color: var(--text-main);
+}
+
+.source-popover-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
+.source-popover-state {
+  font-size: 0.8125rem;
+  color: var(--text-muted);
+  margin: 6px 0;
+}
+
+.source-popover-error {
+  font-size: 0.8125rem;
+  color: var(--accent-red-text);
+  background-color: var(--accent-red-bg);
+  border: 1px solid var(--accent-red-border);
+  border-radius: 6px;
+  padding: 6px 8px;
+  margin: 6px 0;
+}
+
+.source-popover-footnote {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-color);
+  font-size: 0.6875rem;
+  color: var(--text-muted);
+  line-height: 1.4;
+}
+
+/* Filter chips row + mobile drawer toggle + opt-in location note */
+.filter-chips-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-right: 12px;
+}
+
+.filter-chips-bar .filter-chips-container {
+  flex: 1;
+  min-width: 0;
+  padding-right: 6px;
+}
+
+.btn-mobile-filter-toggle {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  flex-shrink: 0;
+  background-color: var(--surface-card);
+  border: 1px solid var(--border-card);
+  color: var(--text-main);
+  border-radius: 8px;
+  min-height: 36px;
+  padding: 4px 10px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.btn-mobile-filter-toggle.has-active {
+  background-color: rgba(37, 99, 235, 0.2);
+  border-color: #3b82f6;
+  color: #93c5fd;
+}
+
+.chip-btn-location {
+  border-style: dashed;
+}
+
+.chip-btn-location.active {
+  border-style: solid;
+}
+
+.location-status-note {
+  padding: 5px 16px;
+  font-size: 0.75rem;
+  color: var(--text-secondary);
+  background-color: rgba(30, 41, 59, 0.75);
+  border-top: 1px solid var(--border-color);
+}
+
+/* Flat semantic button inside earthquake card (no nested interactive controls) */
+.card-select-surface {
+  appearance: none;
+  background: transparent;
+  border: none;
+  padding: 0;
+  margin: 0;
+  width: 100%;
+  text-align: left;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  display: block;
+  border-radius: 6px;
+}
+
+.card-select-surface:focus-visible {
+  outline: 2px solid #3b82f6;
+  outline-offset: 4px;
+}
+
+.detail-distance-badge {
+  color: #93c5fd;
+  font-weight: 600;
+}
+
+/* Client-side Activity Summary Strip (4-tier counts + 12-bucket sparkbars) */
+.activity-summary-strip {
+  padding: 8px 14px;
+  background-color: #0c1424;
+  border-bottom: 1px solid var(--border-color);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.activity-tier-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.activity-tier-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 9999px;
+  font-size: 0.6875rem;
+  background-color: var(--surface-card);
+  border: 1px solid var(--border-color);
+  color: var(--text-secondary);
+}
+
+.activity-tier-pill strong {
+  font-weight: 700;
+}
+
+.activity-tier-pill .tier-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.activity-tier-pill.tier-green {
+  border-color: var(--accent-green-border);
+}
+.activity-tier-pill.tier-green .tier-dot {
+  background-color: var(--accent-green);
+}
+.activity-tier-pill.tier-green strong {
+  color: var(--accent-green);
+}
+
+.activity-tier-pill.tier-yellow {
+  border-color: var(--accent-yellow-border);
+}
+.activity-tier-pill.tier-yellow .tier-dot {
+  background-color: var(--accent-yellow);
+}
+.activity-tier-pill.tier-yellow strong {
+  color: var(--accent-yellow);
+}
+
+.activity-tier-pill.tier-orange {
+  border-color: var(--accent-orange-border);
+}
+.activity-tier-pill.tier-orange .tier-dot {
+  background-color: var(--accent-orange);
+}
+.activity-tier-pill.tier-orange strong {
+  color: var(--accent-orange);
+}
+
+.activity-tier-pill.tier-red {
+  border-color: var(--accent-red-border);
+}
+.activity-tier-pill.tier-red .tier-dot {
+  background-color: var(--accent-red);
+}
+.activity-tier-pill.tier-red strong {
+  color: var(--accent-red-text);
+}
+
+.activity-tier-pill.tier-gray .tier-dot {
+  background-color: #64748b;
+}
+
+.activity-spark-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.activity-spark-caption {
+  font-size: 0.6875rem;
+  color: var(--text-muted);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.activity-sparkbars {
+  flex: 1;
+  height: 22px;
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+}
+
+.sparkbar-col {
+  flex: 1;
+  background-color: #3b82f6;
+  border-radius: 2px 2px 0 0;
+  min-height: 2px;
+  transition: height 0.2s ease, background-color 0.15s ease;
+}
+
+.sparkbar-col.empty {
+  background-color: var(--border-color);
+}
+
+/* Modal geographic insights (user distance & nearest MTA fault) */
+.modal-geo-context {
+  margin-top: 10px;
+  padding: 9px 12px;
+  background-color: rgba(15, 23, 42, 0.72);
+  border: 1px solid var(--border-card);
+  border-radius: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.modal-fault-context {
+  border-color: rgba(249, 115, 22, 0.35);
+}
+
+.modal-geo-context-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 0.8125rem;
+}
+
+.modal-geo-disclaimer {
+  font-size: 0.6875rem;
+  color: var(--text-muted);
+  line-height: 1.4;
+}
+
+/* Ensure mobile toggle and popover cascade cleanly after base Phase 4 rules */
+@media (max-width: 900px) {
+  .btn-mobile-filter-toggle {
+    display: inline-flex;
+  }
+
+  .source-health-popover {
+    left: 0;
+    right: auto;
+    width: min(320px, calc(100vw - 28px));
+  }
+}

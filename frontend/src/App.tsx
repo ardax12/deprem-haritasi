@@ -1,11 +1,12 @@
 import { useState, useEffect, useCallback, useRef, lazy, Suspense } from 'react';
 import { Header } from './components/Header';
-import { FilterBar } from './components/FilterBar';
+import { FilterBar, type LocationStatus } from './components/FilterBar';
 import { EarthquakeList } from './components/EarthquakeList';
 import { IconMap, IconList, IconWifiOff, IconAlertTriangle } from './components/Icons';
 import { AiSummarySnippet } from './components/AiSummarySnippet';
 import { findProvinceBySlug, findProvinceByName, type ProvinceData } from './data/provinces';
 import { useSeo } from './hooks/useSeo';
+import type { Coordinates } from './utils/geoHelper';
 import type { EarthquakeItem, FilterParams, Freshness, PageInfo, EarthquakeDetail } from './types/earthquake';
 import { fetchEarthquakes, fetchEarthquakeDetail, computeTimeWindow, type TimeWindow } from './services/api';
 import './App.css';
@@ -86,6 +87,9 @@ export function App() {
   const [activeTab, setActiveTab] = useState<'map' | 'list'>('map');
   const [isOnline, setIsOnline] = useState<boolean>(typeof navigator !== 'undefined' ? navigator.onLine : true);
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const [userLocation, setUserLocation] = useState<Coordinates | null>(null);
+  const [locationStatus, setLocationStatus] = useState<LocationStatus>('idle');
 
   const abortControllerRef = useRef<AbortController | null>(null);
   const loadMoreAbortRef = useRef<AbortController | null>(null);
@@ -96,6 +100,9 @@ export function App() {
   const itemsRef = useRef<EarthquakeItem[]>(items);
   const isOnlineRef = useRef<boolean>(isOnline);
   const lastRefreshAtRef = useRef<number>(0);
+  const placeInputRef = useRef<HTMLInputElement | null>(null);
+  const mapTabRef = useRef<HTMLButtonElement | null>(null);
+  const listTabRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
     itemsRef.current = items;
@@ -104,6 +111,38 @@ export function App() {
   useEffect(() => {
     isOnlineRef.current = isOnline;
   }, [isOnline]);
+
+  // Synchronized 30-second client clock for honest staleness badges and relative timestamps
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  // Power-user keyboard shortcut: '/' focuses the region search input when no modal/input is active
+  useEffect(() => {
+    const handleGlobalKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (modalItem || infoModalOpen) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (placeInputRef.current) {
+        e.preventDefault();
+        placeInputRef.current.focus();
+      }
+    };
+    window.addEventListener('keydown', handleGlobalKeyDown);
+    return () => window.removeEventListener('keydown', handleGlobalKeyDown);
+  }, [modalItem, infoModalOpen]);
 
   // Monitor network online/offline status
   useEffect(() => {
@@ -463,6 +502,48 @@ export function App() {
   const handleOpenInfo = useCallback(() => setInfoModalOpen(true), []);
   const handleCloseInfo = useCallback(() => setInfoModalOpen(false), []);
 
+  // Opt-in, browser-only distance calculation: never auto-prompted and never sent to any server
+  const handleToggleLocation = useCallback(() => {
+    if (userLocation) {
+      setUserLocation(null);
+      setLocationStatus('idle');
+      return;
+    }
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setLocationStatus('unsupported');
+      return;
+    }
+    setLocationStatus('loading');
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setUserLocation({ lat: pos.coords.latitude, lng: pos.coords.longitude });
+        setLocationStatus('active');
+      },
+      () => {
+        setUserLocation(null);
+        setLocationStatus('denied');
+      },
+      { enableHighAccuracy: false, timeout: 10_000, maximumAge: 300_000 }
+    );
+  }, [userLocation]);
+
+  const handleMobileTabKeyDown = useCallback((e: React.KeyboardEvent<HTMLButtonElement>) => {
+    if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+      e.preventDefault();
+      const next = activeTab === 'map' ? 'list' : 'map';
+      setActiveTab(next);
+      (next === 'map' ? mapTabRef : listTabRef).current?.focus();
+    } else if (e.key === 'Home') {
+      e.preventDefault();
+      setActiveTab('map');
+      mapTabRef.current?.focus();
+    } else if (e.key === 'End') {
+      e.preventDefault();
+      setActiveTab('list');
+      listTabRef.current?.focus();
+    }
+  }, [activeTab]);
+
   const totalCount = pageInfo ? pageInfo.totalElements : items.length;
   const hasMore = pageInfo ? items.length < pageInfo.totalElements : false;
 
@@ -473,6 +554,14 @@ export function App() {
 
   return (
     <div className="app-container">
+      <a
+        href="#panel-list"
+        className="skip-link"
+        onClick={() => setActiveTab('list')}
+      >
+        Deprem listesine atla
+      </a>
+
       <Header
         freshness={freshness}
         itemsCount={items.length}
@@ -483,6 +572,7 @@ export function App() {
         isOnline={isOnline}
         isInstallable={!!installPrompt}
         onInstall={handleInstallApp}
+        nowMs={nowMs}
       />
 
       {!isOnline && (
@@ -498,6 +588,9 @@ export function App() {
         onReset={handleFilterReset}
         itemsCount={items.length}
         totalCount={totalCount}
+        placeInputRef={placeInputRef}
+        locationStatus={locationStatus}
+        onToggleLocation={handleToggleLocation}
       />
 
       {deepLinkNotice && (
@@ -519,22 +612,30 @@ export function App() {
       {/* Mobile Tab Switcher */}
       <div className="mobile-tabs" role="tablist" aria-label="Görünüm Seçenekleri">
         <button
+          ref={mapTabRef}
+          type="button"
           id="tab-map"
           role="tab"
+          tabIndex={activeTab === 'map' ? 0 : -1}
           aria-selected={activeTab === 'map'}
           aria-controls="panel-map"
           className={`tab-btn ${activeTab === 'map' ? 'active' : ''}`}
           onClick={() => setActiveTab('map')}
+          onKeyDown={handleMobileTabKeyDown}
         >
           <IconMap size={16} /> Harita
         </button>
         <button
+          ref={listTabRef}
+          type="button"
           id="tab-list"
           role="tab"
+          tabIndex={activeTab === 'list' ? 0 : -1}
           aria-selected={activeTab === 'list'}
           aria-controls="panel-list"
           className={`tab-btn ${activeTab === 'list' ? 'active' : ''}`}
           onClick={() => setActiveTab('list')}
+          onKeyDown={handleMobileTabKeyDown}
         >
           <IconList size={16} /> Olay Listesi (<span className="tabular-nums">{totalCount > items.length ? `${items.length} / ${totalCount}` : items.length}</span>)
         </button>
@@ -578,6 +679,7 @@ export function App() {
           id="panel-list"
           role="tabpanel"
           aria-labelledby="tab-list"
+          tabIndex={-1}
           className={`list-panel ${activeTab === 'list' ? 'active-mobile' : ''}`}
         >
           <AiSummarySnippet
@@ -593,12 +695,15 @@ export function App() {
             onSelect={handleSelectItem}
             onOpenDetail={handleOpenDetail}
             loading={loading}
+            timeRange={filters.timeRange}
             totalCount={totalCount}
             hasMore={hasMore}
             loadingMore={loadingMore}
             onLoadMore={handleLoadMore}
             error={error}
             onRetry={refreshData}
+            userLocation={userLocation}
+            nowMs={nowMs}
           />
         </div>
       </main>
@@ -608,6 +713,8 @@ export function App() {
           <EarthquakeDetailModal
             item={modalItem}
             onClose={handleCloseModal}
+            userLocation={userLocation}
+            nowMs={nowMs}
           />
         </Suspense>
       )}

@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
-import type { Freshness } from '../types/earthquake';
-import { formatTsiTime, formatUtcTime } from '../utils/formatters';
+import React, { useEffect, useRef, useState } from 'react';
+import type { Freshness, SourceStatus, SystemStatus } from '../types/earthquake';
+import { fetchStatus } from '../services/api';
+import { formatSourceFullLabel, formatTsiDateTime, formatTsiTime, formatUtcTime } from '../utils/formatters';
 import { IconInfo, IconDownload, IconSeismicLogo } from './Icons';
 
 interface HeaderProps {
@@ -13,13 +14,52 @@ interface HeaderProps {
   isInstallable?: boolean;
   onInstall?: () => void;
   isOnline?: boolean;
+  nowMs?: number;
 }
+
+type EffectiveFreshness = 'offline' | 'connecting' | 'current' | 'delayed' | 'stale';
 
 function formatLastFetch(isoStr?: string | null): string {
   const tsi = formatTsiTime(isoStr);
   if (tsi === 'Bilinmiyor') return tsi;
   const utc = formatUtcTime(isoStr);
   return utc ? `${tsi} (${utc})` : tsi;
+}
+
+function computeEffectiveFreshness(
+  freshness: Freshness | undefined,
+  isOnline: boolean,
+  nowMs: number
+): EffectiveFreshness {
+  if (!isOnline) return 'offline';
+  if (!freshness) return 'connecting';
+
+  const ts = freshness.lastSuccessfulFetchAt ? Date.parse(freshness.lastSuccessfulFetchAt) : Number.NaN;
+  const ageMinutes = Number.isNaN(ts) ? null : (nowMs - ts) / 60_000;
+
+  if ((ageMinutes !== null && ageMinutes > 60) || freshness.status === 'stale') {
+    return 'stale';
+  }
+  if ((ageMinutes !== null && ageMinutes > 20) || freshness.status === 'delayed' || freshness.status === 'error') {
+    return 'delayed';
+  }
+  return 'current';
+}
+
+function getSourceBadgeMeta(source: SourceStatus, nowMs: number): { cls: string; label: string } {
+  const ts = source.lastSuccessfulFetchAt ? Date.parse(source.lastSuccessfulFetchAt) : Number.NaN;
+  const ageMinutes = Number.isNaN(ts) ? null : (nowMs - ts) / 60_000;
+
+  if (source.status === 'error') {
+    return { cls: 'badge-red', label: 'Hata' };
+  }
+  if ((ageMinutes !== null && ageMinutes > 60) || source.status === 'stale') {
+    return { cls: 'badge-red', label: 'Eski (> 60 dk)' };
+  }
+  if ((ageMinutes !== null && ageMinutes > 20) || source.status === 'delayed') {
+    return { cls: 'badge-yellow', label: 'Gecikmeli' };
+  }
+  return { cls: 'badge-green', label: 'Güncel' };
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -31,38 +71,139 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenInfo,
   isInstallable,
   onInstall,
-  isOnline = true
+  isOnline = true,
+  nowMs
 }) => {
-  const [disclaimerDismissed, setDisclaimerDismissed] = useState<boolean>(() => {
+  const [disclaimerCompact, setDisclaimerCompact] = useState<boolean>(() => {
     try {
-      return localStorage.getItem('deprem_disclaimer_dismissed') === 'true';
+      return (
+        localStorage.getItem('deprem_disclaimer_compact') === 'true' ||
+        localStorage.getItem('deprem_disclaimer_dismissed') === 'true'
+      );
     } catch {
       return false;
     }
   });
 
-  const handleDismissDisclaimer = () => {
-    setDisclaimerDismissed(true);
+  const [internalNowMs, setInternalNowMs] = useState<number>(() => Date.now());
+  const [popoverOpen, setPopoverOpen] = useState<boolean>(false);
+  const [systemStatus, setSystemStatus] = useState<SystemStatus | null>(null);
+  const [statusLoading, setStatusLoading] = useState<boolean>(false);
+  const [statusError, setStatusError] = useState<string | null>(null);
+
+  const popoverWrapperRef = useRef<HTMLDivElement>(null);
+  const popoverTriggerRef = useRef<HTMLButtonElement>(null);
+
+  // Lightweight 30s ticker when parent doesn't supply a synchronized clock
+  useEffect(() => {
+    if (nowMs !== undefined) return;
+    const timer = window.setInterval(() => {
+      setInternalNowMs(Date.now());
+    }, 30_000);
+    return () => window.clearInterval(timer);
+  }, [nowMs]);
+
+  const effectiveNowMs = nowMs ?? internalNowMs;
+
+  // Fetch per-source AFAD/KOERI health when popover opens
+  useEffect(() => {
+    if (!popoverOpen) return;
+    let active = true;
+
+    fetchStatus()
+      .then((res) => {
+        if (active) setSystemStatus(res);
+      })
+      .catch((err: unknown) => {
+        if (active) {
+          setStatusError(err instanceof Error ? err.message : 'Kaynak durumu alınamadı.');
+        }
+      })
+      .finally(() => {
+        if (active) setStatusLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [popoverOpen]);
+
+  const handleTogglePopover = () => {
+    const next = !popoverOpen;
+    setPopoverOpen(next);
+    if (next) {
+      setStatusLoading(true);
+      setStatusError(null);
+    }
+  };
+
+  // Close popover on Escape or outside click
+  useEffect(() => {
+    if (!popoverOpen) return;
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setPopoverOpen(false);
+        popoverTriggerRef.current?.focus();
+      }
+    };
+
+    const handlePointerDown = (e: MouseEvent) => {
+      if (popoverWrapperRef.current && !popoverWrapperRef.current.contains(e.target as Node)) {
+        setPopoverOpen(false);
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    document.addEventListener('mousedown', handlePointerDown);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      document.removeEventListener('mousedown', handlePointerDown);
+    };
+  }, [popoverOpen]);
+
+  const handleToggleDisclaimerCompact = (nextCompact: boolean) => {
+    setDisclaimerCompact(nextCompact);
     try {
-      localStorage.setItem('deprem_disclaimer_dismissed', 'true');
+      localStorage.setItem('deprem_disclaimer_compact', String(nextCompact));
+      localStorage.removeItem('deprem_disclaimer_dismissed');
     } catch {
       // Ignore storage failures in restricted browsing contexts
     }
   };
 
-  const getStatusBadge = () => {
-    if (!isOnline) {
-      return <span className="badge badge-gray" title="İnternet bağlantısı yok">○ Çevrimdışı</span>;
-    }
-    if (!freshness) return <span className="badge badge-gray">Bağlanıyor...</span>;
-    if (freshness.status === 'current') {
-      return <span className="badge badge-green" title="Kaynak güncel (< 20 dk)">● Canlı / Güncel</span>;
-    } else if (freshness.status === 'delayed') {
-      return <span className="badge badge-yellow" title="Veri alımı 20 dakikadan uzun süredir gecikmeli">▲ Gecikmeli Veri</span>;
-    } else {
-      return <span className="badge badge-red" title="Veri alımı 60 dakikadan eski">✕ Eski Veri (&gt; 60 dk)</span>;
+  const effectiveFreshness = computeEffectiveFreshness(freshness, isOnline, effectiveNowMs);
+
+  const badgeMeta: Record<EffectiveFreshness, { cls: string; text: string; title: string }> = {
+    offline: {
+      cls: 'badge-gray',
+      text: '○ Çevrimdışı',
+      title: 'İnternet bağlantısı yok — kaynak detaylarını görüntüle'
+    },
+    connecting: {
+      cls: 'badge-gray',
+      text: 'Bağlanıyor...',
+      title: 'Kaynak bağlantısı kuruluyor'
+    },
+    current: {
+      cls: 'badge-green',
+      text: '● Canlı / Güncel',
+      title: 'Kaynak güncel (< 20 dk) — AFAD ve Kandilli durumunu gör'
+    },
+    delayed: {
+      cls: 'badge-yellow',
+      text: '▲ Gecikmeli Veri',
+      title: 'Veri alımı 20 dakikadan uzun süredir gecikmeli — kaynak durumunu gör'
+    },
+    stale: {
+      cls: 'badge-red',
+      text: '✕ Eski Veri (> 60 dk)',
+      title: 'Veri alımı 60 dakikadan eski — kaynak durumunu gör'
     }
   };
+
+  const activeBadge = badgeMeta[effectiveFreshness];
 
   const countDisplay = itemsCount !== undefined && totalCount > itemsCount
     ? `${itemsCount} / ${totalCount}`
@@ -70,11 +211,18 @@ export const Header: React.FC<HeaderProps> = ({
 
   return (
     <header className="app-header">
-      {!disclaimerDismissed && (
-        <section className="header-disclaimer-banner" aria-label="Resmi Bilgilendirme Notu">
-          <span className="disclaimer-icon"><IconInfo size={14} /></span>
+      <section
+        className={`header-disclaimer-banner ${disclaimerCompact ? 'header-disclaimer-compact' : ''}`}
+        aria-label="Resmi Bilgilendirme Notu"
+      >
+        <span className="disclaimer-icon" aria-hidden="true"><IconInfo size={14} /></span>
+        {disclaimerCompact ? (
+          <span className="disclaimer-text disclaimer-text-compact">
+            Bağımsız açık veri izleme aracıdır; resmi acil durum veya erken uyarı sistemi değildir (AFAD &amp; Kandilli).
+          </span>
+        ) : (
           <span className="disclaimer-text">
-            <strong>Bilgilendirme Notu:</strong> Bağımsız açık veri izleme aracıdır; resmi acil durum hizmeti değildir. Veriler{' '}
+            <strong>Bilgilendirme Notu:</strong> Bağımsız açık veri izleme aracıdır; resmi acil durum hizmeti veya erken uyarı sistemi değildir. Veriler{' '}
             <a href="https://deprem.afad.gov.tr" target="_blank" rel="noopener noreferrer" className="external-link">
               AFAD
             </a>{' '}ve{' '}
@@ -82,21 +230,22 @@ export const Header: React.FC<HeaderProps> = ({
               Kandilli Rasathanesi (KOERI-BDTİM)
             </a>{' '}kamuya açık bültenlerinden derlenmektedir.
           </span>
-          <button
-            type="button"
-            className="btn-dismiss-banner"
-            onClick={handleDismissDisclaimer}
-            title="Uyarıyı Gizle"
-            aria-label="Bilgilendirme notunu gizle"
-          >
-            ✕
-          </button>
-        </section>
-      )}
+        )}
+        <button
+          type="button"
+          className="btn-dismiss-banner"
+          onClick={() => handleToggleDisclaimerCompact(!disclaimerCompact)}
+          aria-expanded={!disclaimerCompact}
+          aria-label={disclaimerCompact ? 'Bilgilendirme notunu genişlet' : 'Bilgilendirme notunu küçült'}
+          title={disclaimerCompact ? 'Tam bilgilendirme notunu göster' : 'Bilgilendirme notunu tek satıra küçült'}
+        >
+          {disclaimerCompact ? 'Detay' : 'Küçült'}
+        </button>
+      </section>
 
       <div className="header-main">
         <div className="header-title-group">
-          <div className="header-logo-icon">
+          <div className="header-logo-icon" aria-hidden="true">
             <IconSeismicLogo size={22} />
           </div>
           <div>
@@ -108,12 +257,81 @@ export const Header: React.FC<HeaderProps> = ({
         </div>
 
         <div className="header-actions">
-          <div className="status-indicators">
+          <div className="status-indicators" ref={popoverWrapperRef}>
             <span className="source-label">Kaynaklar: <strong>AFAD &amp; Kandilli</strong></span>
-            {getStatusBadge()}
+            <button
+              ref={popoverTriggerRef}
+              type="button"
+              className={`badge badge-trigger ${activeBadge.cls}`}
+              title={activeBadge.title}
+              aria-expanded={popoverOpen}
+              aria-haspopup="dialog"
+              aria-controls="source-health-popover"
+              onClick={handleTogglePopover}
+            >
+              <span>{activeBadge.text}</span>
+              <span className="badge-caret" aria-hidden="true">{popoverOpen ? '▴' : '▾'}</span>
+            </button>
             <span className="last-sync-time tabular-nums">
               Son Kontrol: {formatLastFetch(freshness?.lastSuccessfulFetchAt)}
             </span>
+
+            {popoverOpen && (
+              <div
+                id="source-health-popover"
+                className="source-health-popover"
+                role="dialog"
+                aria-label="Kaynak Sağlık Durumu"
+              >
+                <div className="source-popover-header">
+                  <strong>Kaynak Sağlık Durumu</strong>
+                  <button
+                    type="button"
+                    className="btn-popover-close"
+                    onClick={() => setPopoverOpen(false)}
+                    aria-label="Kaynak durum penceresini kapat"
+                  >
+                    ✕
+                  </button>
+                </div>
+
+                {statusLoading && (
+                  <p className="source-popover-state" aria-live="polite">AFAD ve Kandilli durumu sorgulanıyor...</p>
+                )}
+
+                {statusError && (
+                  <p className="source-popover-error" role="alert">{statusError}</p>
+                )}
+
+                {!statusLoading && !statusError && systemStatus && (
+                  <div className="source-popover-list">
+                    {systemStatus.sources.map((src) => {
+                      const meta = getSourceBadgeMeta(src, effectiveNowMs);
+                      return (
+                        <div key={src.name} className="source-popover-item">
+                          <div className="source-popover-row">
+                            <span className="source-popover-name">{formatSourceFullLabel(src.name)}</span>
+                            <span className={`badge ${meta.cls}`}>{meta.label}</span>
+                          </div>
+                          <div className="source-popover-meta tabular-nums">
+                            <span>Son başarılı alım: {formatLastFetch(src.lastSuccessfulFetchAt)}</span>
+                            {src.coverage.from && src.coverage.to && (
+                              <span>
+                                Katalog kapsamı: {formatTsiDateTime(src.coverage.from)} — {formatTsiDateTime(src.coverage.to)}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                <p className="source-popover-footnote">
+                  20 dk üzeri gecikmeli, 60 dk üzeri eski veri olarak işaretlenir.
+                </p>
+              </div>
+            )}
           </div>
 
           {isInstallable && (
@@ -143,6 +361,7 @@ export const Header: React.FC<HeaderProps> = ({
           )}
 
           <button
+            type="button"
             className={`btn-refresh ${loading ? 'loading' : ''}`}
             onClick={onRefresh}
             disabled={loading}

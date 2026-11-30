@@ -1,41 +1,58 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import * as api from '../services/api';
 import { Header } from './Header';
+
+vi.mock('../services/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../services/api')>();
+  return {
+    ...actual,
+    fetchStatus: vi.fn()
+  };
+});
 
 describe('Header', () => {
   beforeEach(() => {
+    vi.clearAllMocks();
     localStorage.clear();
   });
 
-  it('renders honest freshness badges for current, delayed, stale, connecting, and offline states', () => {
+  it('renders honest freshness badges and degrades client-side after >20m and >60m', () => {
     const onRefresh = vi.fn();
+    const fetchAt = '2026-04-12T10:00:00Z';
+    const baseMs = Date.parse(fetchAt);
 
     const { rerender } = render(
       <Header
-        freshness={{ source: 'ALL', lastSuccessfulFetchAt: '2026-04-12T10:00:00Z', status: 'current' }}
+        freshness={{ source: 'ALL', lastSuccessfulFetchAt: fetchAt, status: 'current' }}
         totalCount={42}
         loading={false}
+        nowMs={baseMs + 5 * 60_000}
         onRefresh={onRefresh}
       />
     );
     expect(screen.getByText(/Canlı \/ Güncel/)).toBeInTheDocument();
 
+    // Server still reported 'current', but client clock moved +25 min -> delayed yellow badge
     rerender(
       <Header
-        freshness={{ source: 'ALL', lastSuccessfulFetchAt: '2026-04-12T09:30:00Z', status: 'delayed' }}
+        freshness={{ source: 'ALL', lastSuccessfulFetchAt: fetchAt, status: 'current' }}
         totalCount={42}
         loading={false}
+        nowMs={baseMs + 25 * 60_000}
         onRefresh={onRefresh}
       />
     );
     expect(screen.getByText(/Gecikmeli Veri/)).toBeInTheDocument();
 
+    // Client clock moved +65 min -> stale red badge
     rerender(
       <Header
-        freshness={{ source: 'ALL', lastSuccessfulFetchAt: '2026-04-12T08:00:00Z', status: 'stale' }}
+        freshness={{ source: 'ALL', lastSuccessfulFetchAt: fetchAt, status: 'current' }}
         totalCount={42}
         loading={false}
+        nowMs={baseMs + 65 * 60_000}
         onRefresh={onRefresh}
       />
     );
@@ -48,28 +65,84 @@ describe('Header', () => {
 
     rerender(
       <Header
-        freshness={{ source: 'ALL', lastSuccessfulFetchAt: '2026-04-12T10:00:00Z', status: 'current' }}
+        freshness={{ source: 'ALL', lastSuccessfulFetchAt: fetchAt, status: 'current' }}
         totalCount={42}
         loading={false}
         isOnline={false}
+        nowMs={baseMs + 1000}
         onRefresh={onRefresh}
       />
     );
     expect(screen.getByText(/Çevrimdışı/)).toBeInTheDocument();
   });
 
-  it('shows official AFAD & Kandilli disclaimer banner and persists dismissal', async () => {
+  it('opens per-source AFAD & KOERI health popover and closes on Escape', async () => {
+    vi.mocked(api.fetchStatus).mockResolvedValue({
+      application: 'deprem',
+      mode: 'live',
+      sources: [
+        {
+          name: 'AFAD',
+          status: 'current',
+          lastSuccessfulFetchAt: '2026-04-12T10:00:00Z',
+          lastAttemptAt: '2026-04-12T10:00:00Z',
+          coverage: { from: '2026-04-01T00:00:00Z', to: '2026-04-12T10:00:00Z', complete: true }
+        },
+        {
+          name: 'KOERI',
+          status: 'delayed',
+          lastSuccessfulFetchAt: '2026-04-12T09:30:00Z',
+          lastAttemptAt: '2026-04-12T10:00:00Z',
+          coverage: { from: '2026-04-10T00:00:00Z', to: '2026-04-12T09:30:00Z', complete: true }
+        }
+      ]
+    });
+
+    const user = userEvent.setup();
+    render(
+      <Header
+        freshness={{ source: 'ALL', lastSuccessfulFetchAt: '2026-04-12T10:00:00Z', status: 'current' }}
+        totalCount={15}
+        loading={false}
+        nowMs={Date.parse('2026-04-12T10:05:00Z')}
+        onRefresh={vi.fn()}
+      />
+    );
+
+    const trigger = screen.getByRole('button', { name: /Canlı \/ Güncel/i });
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
+
+    await user.click(trigger);
+
+    const dialog = await screen.findByRole('dialog', { name: 'Kaynak Sağlık Durumu' });
+    expect(dialog).toBeInTheDocument();
+    const dialogScope = within(dialog);
+    expect(await dialogScope.findByText('AFAD')).toBeInTheDocument();
+    expect(dialogScope.getByText('Kandilli (KOERI)')).toBeInTheDocument();
+    expect(dialogScope.getByText('Güncel')).toBeInTheDocument();
+    expect(dialogScope.getByText('Gecikmeli')).toBeInTheDocument();
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('dialog', { name: 'Kaynak Sağlık Durumu' })).not.toBeInTheDocument();
+  });
+
+  it('collapses official AFAD & Kandilli disclaimer to a compact persistent line instead of hiding permanently', async () => {
     const user = userEvent.setup();
     render(<Header totalCount={10} loading={false} onRefresh={vi.fn()} />);
 
-    expect(screen.getByRole('region', { name: 'Resmi Bilgilendirme Notu' })).toBeInTheDocument();
+    const region = screen.getByRole('region', { name: 'Resmi Bilgilendirme Notu' });
+    expect(region).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'AFAD' })).toHaveAttribute('href', 'https://deprem.afad.gov.tr');
-    expect(screen.getByRole('link', { name: /Kandilli Rasathanesi/ })).toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: 'Bilgilendirme notunu gizle' }));
+    await user.click(screen.getByRole('button', { name: 'Bilgilendirme notunu küçült' }));
 
-    expect(screen.queryByRole('region', { name: 'Resmi Bilgilendirme Notu' })).not.toBeInTheDocument();
-    expect(localStorage.getItem('deprem_disclaimer_dismissed')).toBe('true');
+    expect(screen.getByRole('region', { name: 'Resmi Bilgilendirme Notu' })).toBeInTheDocument();
+    expect(screen.getByText(/resmi acil durum veya erken uyarı sistemi değildir/i)).toBeInTheDocument();
+    expect(localStorage.getItem('deprem_disclaimer_compact')).toBe('true');
+
+    await user.click(screen.getByRole('button', { name: 'Bilgilendirme notunu genişlet' }));
+    expect(screen.getByRole('link', { name: 'AFAD' })).toBeInTheDocument();
+    expect(localStorage.getItem('deprem_disclaimer_compact')).toBe('false');
   });
 
   it('displays loaded/total count ratio and disables refresh while loading', async () => {

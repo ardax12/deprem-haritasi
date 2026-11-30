@@ -4,6 +4,12 @@ import { fetchEarthquakeDetail } from '../services/api';
 import { parseItemLocation } from '../utils/locationHelper';
 import { formatRelativeTime } from '../utils/timeHelper';
 import {
+  findNearestMtaFault,
+  formatUserDistance,
+  type Coordinates,
+  type NearestFaultInfo
+} from '../utils/geoHelper';
+import {
   formatTsiDateTime,
   formatUtcDateTime,
   formatMagnitudeValue,
@@ -19,15 +25,23 @@ import { FeltSummaryCard } from './FeltSummaryCard';
 interface EarthquakeDetailModalProps {
   item: EarthquakeItem | null;
   onClose: () => void;
+  userLocation?: Coordinates | null;
+  nowMs?: number;
 }
 
-export const EarthquakeDetailModal: React.FC<EarthquakeDetailModalProps> = ({ item, onClose }) => {
+export const EarthquakeDetailModal: React.FC<EarthquakeDetailModalProps> = ({
+  item,
+  onClose,
+  userLocation,
+  nowMs
+}) => {
   const [prevItemId, setPrevItemId] = useState<string | null>(null);
   const [detail, setDetail] = useState<EarthquakeDetail | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState<boolean>(false);
   const [nestedWizardOpen, setNestedWizardOpen] = useState<boolean>(false);
+  const [nearestFault, setNearestFault] = useState<NearestFaultInfo | null>(null);
 
   if (item && item.id !== prevItemId) {
     setPrevItemId(item.id);
@@ -35,6 +49,7 @@ export const EarthquakeDetailModal: React.FC<EarthquakeDetailModalProps> = ({ it
     setLoading(true);
     setError(null);
     setNestedWizardOpen(false);
+    setNearestFault(null);
   }
 
   const modalRef = useRef<HTMLDivElement>(null);
@@ -44,7 +59,28 @@ export const EarthquakeDetailModal: React.FC<EarthquakeDetailModalProps> = ({ it
 
   const activeItem = detail ? detail.current : item;
   const parsedLoc = activeItem ? parseItemLocation(activeItem) : null;
-  const relTime = formatRelativeTime(activeItem?.occurredAt);
+  const relTime = formatRelativeTime(activeItem?.occurredAt, nowMs);
+  const activeLat = activeItem?.latitude;
+  const activeLng = activeItem?.longitude;
+  const userDist =
+    userLocation && activeLat !== undefined && activeLng !== undefined
+      ? formatUserDistance(userLocation, activeLat, activeLng)
+      : null;
+
+  useEffect(() => {
+    if (activeLat === undefined || activeLng === undefined) return;
+    let cancelled = false;
+    findNearestMtaFault(activeLat, activeLng)
+      .then((info) => {
+        if (!cancelled) setNearestFault(info);
+      })
+      .catch(() => {
+        if (!cancelled) setNearestFault(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeLat, activeLng]);
 
   useEffect(() => {
     return () => {
@@ -388,6 +424,35 @@ export const EarthquakeDetailModal: React.FC<EarthquakeDetailModalProps> = ({ it
                       <span className="info-label">Boylam (Longitude):</span>
                       <span className="info-val tabular-nums">{detail.current.longitude.toFixed(5)}° E</span>
                     </div>
+                  </div>
+                )}
+
+                {userDist && (
+                  <div className="modal-geo-context">
+                    <div className="modal-geo-context-row">
+                      <span className="info-label">Konumunuza Yaklaşık Mesafe:</span>
+                      <strong className="info-val tabular-nums">{userDist.label}</strong>
+                    </div>
+                    <span className="modal-geo-disclaimer">
+                      Tarayıcınızda yerel olarak hesaplandı; konum veriniz sunucuya iletilmedi.
+                    </span>
+                  </div>
+                )}
+
+                {nearestFault && (
+                  <div className="modal-geo-context modal-fault-context">
+                    <div className="modal-geo-context-row">
+                      <span className="info-label">En Yakın Haritalanmış Diri Fay (MTA):</span>
+                      <strong className="info-val tabular-nums">
+                        {nearestFault.distanceKm < 1
+                          ? '< 1 km'
+                          : `~${Math.round(nearestFault.distanceKm)} km`}{' '}
+                        — {nearestFault.name}
+                      </strong>
+                    </div>
+                    <span className="modal-geo-disclaimer">
+                      Yalnızca episantr ile MTA diri fay hattı arasındaki kuş uçuşu geometrik mesafedir; depremin kaynağı veya kırılma mekanizması anlamına gelmez.
+                    </span>
                   </div>
                 )}
               </div>

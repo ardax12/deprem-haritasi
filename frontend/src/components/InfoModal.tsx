@@ -7,11 +7,19 @@ interface InfoModalProps {
 
 type TabKey = 'source' | 'magnitudes' | 'faq' | 'safety';
 
+const INFO_TABS: ReadonlyArray<{ key: TabKey; id: string; panelId: string; label: string }> = [
+  { key: 'source', id: 'tab-source', panelId: 'panel-source', label: 'Veri & Sistem' },
+  { key: 'magnitudes', id: 'tab-magnitudes', panelId: 'panel-magnitudes', label: 'Büyüklük Ölçekleri' },
+  { key: 'faq', id: 'tab-faq', panelId: 'panel-faq', label: 'Sıkça Sorulanlar (SSS)' },
+  { key: 'safety', id: 'tab-safety', panelId: 'panel-safety', label: 'Güvenlik Kuralları' }
+];
+
 export const InfoModal: React.FC<InfoModalProps> = ({ isOpen, onClose }) => {
   const [activeTab, setActiveTab] = useState<TabKey>('source');
   const modalRef = useRef<HTMLDivElement>(null);
   const closeBtnRef = useRef<HTMLButtonElement>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
+  const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -66,6 +74,24 @@ export const InfoModal: React.FC<InfoModalProps> = ({ isOpen, onClose }) => {
     };
   }, [isOpen, onClose]);
 
+  const handleTabKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>, idx: number) => {
+    let nextIdx: number | null = null;
+    if (e.key === 'ArrowRight') {
+      nextIdx = (idx + 1) % INFO_TABS.length;
+    } else if (e.key === 'ArrowLeft') {
+      nextIdx = (idx - 1 + INFO_TABS.length) % INFO_TABS.length;
+    } else if (e.key === 'Home') {
+      nextIdx = 0;
+    } else if (e.key === 'End') {
+      nextIdx = INFO_TABS.length - 1;
+    }
+    if (nextIdx !== null) {
+      e.preventDefault();
+      setActiveTab(INFO_TABS[nextIdx].key);
+      tabRefs.current[nextIdx]?.focus();
+    }
+  };
+
   if (!isOpen) return null;
 
   return (
@@ -101,46 +127,28 @@ export const InfoModal: React.FC<InfoModalProps> = ({ isOpen, onClose }) => {
 
         {/* Tab navigation */}
         <div className="info-tab-nav" role="tablist" aria-label="Rehber Sekmeleri">
-          <button
-            role="tab"
-            id="tab-source"
-            aria-selected={activeTab === 'source'}
-            aria-controls="panel-source"
-            className={`info-tab-btn ${activeTab === 'source' ? 'active' : ''}`}
-            onClick={() => setActiveTab('source')}
-          >
-            Veri & Sistem
-          </button>
-          <button
-            role="tab"
-            id="tab-magnitudes"
-            aria-selected={activeTab === 'magnitudes'}
-            aria-controls="panel-magnitudes"
-            className={`info-tab-btn ${activeTab === 'magnitudes' ? 'active' : ''}`}
-            onClick={() => setActiveTab('magnitudes')}
-          >
-            Büyüklük Ölçekleri
-          </button>
-          <button
-            role="tab"
-            id="tab-faq"
-            aria-selected={activeTab === 'faq'}
-            aria-controls="panel-faq"
-            className={`info-tab-btn ${activeTab === 'faq' ? 'active' : ''}`}
-            onClick={() => setActiveTab('faq')}
-          >
-            Sıkça Sorulanlar (SSS)
-          </button>
-          <button
-            role="tab"
-            id="tab-safety"
-            aria-selected={activeTab === 'safety'}
-            aria-controls="panel-safety"
-            className={`info-tab-btn ${activeTab === 'safety' ? 'active' : ''}`}
-            onClick={() => setActiveTab('safety')}
-          >
-            Güvenlik Kuralları
-          </button>
+          {INFO_TABS.map((tab, idx) => {
+            const isSelected = activeTab === tab.key;
+            return (
+              <button
+                key={tab.key}
+                ref={(el) => {
+                  tabRefs.current[idx] = el;
+                }}
+                type="button"
+                role="tab"
+                id={tab.id}
+                tabIndex={isSelected ? 0 : -1}
+                aria-selected={isSelected}
+                aria-controls={tab.panelId}
+                className={`info-tab-btn ${isSelected ? 'active' : ''}`}
+                onClick={() => setActiveTab(tab.key)}
+                onKeyDown={(e) => handleTabKeyDown(e, idx)}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
         </div>
 
         <div className="modal-body info-modal-body">

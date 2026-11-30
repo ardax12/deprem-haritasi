@@ -2,13 +2,12 @@
  * Formats an ISO date string into a localized relative time string in Turkish.
  * e.g., 'Az önce', '4 dk önce', '2 sa önce', 'Dün', '3 gün önce'.
  */
-export function formatRelativeTime(isoStr: string | null | undefined): string {
+export function formatRelativeTime(isoStr: string | null | undefined, nowMs: number = Date.now()): string {
   if (!isoStr) return '';
   try {
     const occurred = new Date(isoStr).getTime();
-    if (isNaN(occurred)) return '';
-    const now = Date.now();
-    const diffMs = now - occurred;
+    if (Number.isNaN(occurred)) return '';
+    const diffMs = nowMs - occurred;
 
     if (diffMs < 0) return 'Az önce';
     const diffMins = Math.floor(diffMs / (60 * 1000));

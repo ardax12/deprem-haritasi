@@ -2,12 +2,17 @@ import React, { useState, useEffect } from 'react';
 import type { FilterParams } from '../types/earthquake';
 import { TURKISH_PROVINCES, findProvinceByName } from '../data/provinces';
 
+export type LocationStatus = 'idle' | 'loading' | 'active' | 'denied' | 'unsupported';
+
 interface FilterBarProps {
   filters: FilterParams;
   onChange: (updated: Partial<FilterParams>) => void;
   onReset: () => void;
   itemsCount: number;
   totalCount: number;
+  placeInputRef?: React.RefObject<HTMLInputElement | null>;
+  locationStatus?: LocationStatus;
+  onToggleLocation?: () => void;
 }
 
 export const FilterBar: React.FC<FilterBarProps> = ({
@@ -15,10 +20,14 @@ export const FilterBar: React.FC<FilterBarProps> = ({
   onChange,
   onReset,
   itemsCount,
-  totalCount
+  totalCount,
+  placeInputRef,
+  locationStatus = 'idle',
+  onToggleLocation
 }) => {
   const [prevPlace, setPrevPlace] = useState(filters.place);
   const [localPlace, setLocalPlace] = useState(filters.place);
+  const [mobileDrawerOpen, setMobileDrawerOpen] = useState<boolean>(false);
 
   // Sync local place input when parent filters change (e.g. on reset)
   if (filters.place !== prevPlace) {
@@ -55,6 +64,13 @@ export const FilterBar: React.FC<FilterBarProps> = ({
     onChange({ place: '' });
   };
 
+  const activeFilterCount =
+    (filters.timeRange !== '24h' ? 1 : 0) +
+    (filters.minMagnitude !== null ? 1 : 0) +
+    (filters.source && filters.source !== 'ALL' ? 1 : 0) +
+    (filters.place.trim() !== '' ? 1 : 0) +
+    (filters.sortBy !== 'occurredAt:desc' ? 1 : 0);
+
   const isChipActive = (type: 'all' | 'felt' | 'major' | '3d') => {
     if (type === 'all') {
       return filters.minMagnitude === null && filters.timeRange === '24h' && !filters.place && (!filters.source || filters.source === 'ALL');
@@ -83,45 +99,89 @@ export const FilterBar: React.FC<FilterBarProps> = ({
     }
   };
 
+  const locationBtnLabel =
+    locationStatus === 'loading'
+      ? 'Konum alınıyor...'
+      : locationStatus === 'active'
+        ? 'Konumuma Mesafe ✓'
+        : 'Konumuma Mesafe';
+
   return (
     <div className="filter-wrapper" role="search" aria-label="Deprem Filtreleri">
-      <div className="filter-chips-container" role="group" aria-label="Hızlı Filtre Çipleri">
-        <span className="chips-label">Hızlı Seçim:</span>
+      <div className="filter-chips-bar">
+        <div className="filter-chips-container" role="group" aria-label="Hızlı Filtre Çipleri">
+          <span className="chips-label">Hızlı Seçim:</span>
+          <button
+            type="button"
+            className={`chip-btn ${isChipActive('all') ? 'active' : ''}`}
+            aria-pressed={isChipActive('all')}
+            onClick={() => handleChipClick('all')}
+          >
+            Tümü (Son 24s)
+          </button>
+          <button
+            type="button"
+            className={`chip-btn ${isChipActive('felt') ? 'active' : ''}`}
+            aria-pressed={isChipActive('felt')}
+            onClick={() => handleChipClick('felt')}
+          >
+            Hissedilenler (M ≥ 3.5)
+          </button>
+          <button
+            type="button"
+            className={`chip-btn ${isChipActive('major') ? 'active' : ''}`}
+            aria-pressed={isChipActive('major')}
+            onClick={() => handleChipClick('major')}
+          >
+            Belirgin (M ≥ 4.5)
+          </button>
+          <button
+            type="button"
+            className={`chip-btn ${isChipActive('3d') ? 'active' : ''}`}
+            aria-pressed={isChipActive('3d')}
+            onClick={() => handleChipClick('3d')}
+          >
+            Son 3 Gün
+          </button>
+
+          {onToggleLocation && (
+            <button
+              type="button"
+              className={`chip-btn chip-btn-location ${locationStatus === 'active' ? 'active' : ''}`}
+              aria-pressed={locationStatus === 'active'}
+              disabled={locationStatus === 'loading'}
+              onClick={onToggleLocation}
+              title="Konumunuz yalnızca tarayıcı içinde mesafe hesaplamak için kullanılır; sunucuya gönderilmez."
+            >
+              {locationBtnLabel}
+            </button>
+          )}
+        </div>
+
         <button
           type="button"
-          className={`chip-btn ${isChipActive('all') ? 'active' : ''}`}
-          aria-pressed={isChipActive('all')}
-          onClick={() => handleChipClick('all')}
+          className={`btn-mobile-filter-toggle ${mobileDrawerOpen || activeFilterCount > 0 ? 'has-active' : ''}`}
+          aria-expanded={mobileDrawerOpen}
+          aria-controls="filter-controls-panel"
+          onClick={() => setMobileDrawerOpen((prev) => !prev)}
         >
-          Tümü (Son 24s)
-        </button>
-        <button
-          type="button"
-          className={`chip-btn ${isChipActive('felt') ? 'active' : ''}`}
-          aria-pressed={isChipActive('felt')}
-          onClick={() => handleChipClick('felt')}
-        >
-          Hissedilenler (M ≥ 3.5)
-        </button>
-        <button
-          type="button"
-          className={`chip-btn ${isChipActive('major') ? 'active' : ''}`}
-          aria-pressed={isChipActive('major')}
-          onClick={() => handleChipClick('major')}
-        >
-          Belirgin (M ≥ 4.5)
-        </button>
-        <button
-          type="button"
-          className={`chip-btn ${isChipActive('3d') ? 'active' : ''}`}
-          aria-pressed={isChipActive('3d')}
-          onClick={() => handleChipClick('3d')}
-        >
-          Son 3 Gün
+          <span>{activeFilterCount > 0 ? `Filtrele (${activeFilterCount})` : 'Filtrele'}</span>
+          <span aria-hidden="true">{mobileDrawerOpen ? '▴' : '▾'}</span>
         </button>
       </div>
 
-      <div className="filter-bar">
+      {(locationStatus === 'denied' || locationStatus === 'unsupported') && (
+        <div className="location-status-note" role="status">
+          {locationStatus === 'denied'
+            ? 'Konum izni verilmedi. Mesafe hesaplaması devre dışı bırakıldı (konum verisi hiçbir sunucuya gönderilmez).'
+            : 'Tarayıcınız konum servislerini desteklemiyor.'}
+        </div>
+      )}
+
+      <div
+        id="filter-controls-panel"
+        className={`filter-bar ${mobileDrawerOpen ? 'filter-bar-mobile-open' : ''}`}
+      >
         <div className="filter-group">
           <label htmlFor="time-range-select" className="filter-label">Zaman Aralığı</label>
           <select
@@ -176,10 +236,11 @@ export const FilterBar: React.FC<FilterBarProps> = ({
           <label htmlFor="place-search-input" className="filter-label">Yer / Bölge Arama</label>
           <div className="search-input-wrapper">
             <input
+              ref={placeInputRef}
               id="place-search-input"
               type="text"
               className="filter-input"
-              placeholder="İl, ilçe veya bölge (örn: Malatya, Ege)..."
+              placeholder="İl, ilçe veya bölge (örn: Malatya, Ege)... [/]"
               list="provinces-datalist"
               autoComplete="off"
               value={localPlace}
@@ -230,7 +291,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
               </>
             )}
           </span>
-          {(filters.minMagnitude !== null || filters.place !== '' || filters.timeRange !== '24h' || (filters.source && filters.source !== 'ALL') || filters.sortBy !== 'occurredAt:desc') && (
+          {activeFilterCount > 0 && (
             <button type="button" className="btn-reset" onClick={onReset} title="Filtreleri Temizle" aria-label="Filtreleri Temizle">
               ✕ Temizle
             </button>

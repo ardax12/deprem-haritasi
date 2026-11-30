@@ -2,7 +2,7 @@
   "id": "/",
   "name": "Türkiye Deprem İzleme Haritası",
   "short_name": "Deprem Haritası",
-  "description": "AFAD verileriyle Türkiye ve yakın çevresi açık deprem izleme ve sismik hareketlilik haritası.",
+  "description": "AFAD ve Kandilli Rasathanesi (KOERI) verileriyle Türkiye ve yakın çevresi açık deprem izleme ve sismik hareketlilik haritası.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
