@@ -9,13 +9,19 @@ import com.ag.deprem.repository.SourceReportRepository;
 import com.ag.deprem.repository.SourceReportRevisionRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -29,17 +35,23 @@ public class IngestionService {
     private final AfadDataNormalizer afadNormalizer;
     private final KoeriDataNormalizer koeriNormalizer;
     private final EventMatchingService matchingService;
+    private final IndexNowService indexNowService;
+    private final double indexNowMinMagnitude;
 
     public IngestionService(SourceReportRepository sourceReportRepository,
                             SourceReportRevisionRepository revisionRepository,
                             AfadDataNormalizer afadNormalizer,
                             KoeriDataNormalizer koeriNormalizer,
-                            EventMatchingService matchingService) {
+                            EventMatchingService matchingService,
+                            IndexNowService indexNowService,
+                            @Value("${app.seo.indexnow.min-magnitude:4.0}") double indexNowMinMagnitude) {
         this.sourceReportRepository = sourceReportRepository;
         this.revisionRepository = revisionRepository;
         this.afadNormalizer = afadNormalizer;
         this.koeriNormalizer = koeriNormalizer;
         this.matchingService = matchingService;
+        this.indexNowService = indexNowService;
+        this.indexNowMinMagnitude = indexNowMinMagnitude;
     }
 
     public static class IngestionSummary {
@@ -130,6 +142,8 @@ public class IngestionService {
         }
 
         Instant now = Instant.now();
+        Map<UUID, Runnable> matchingActions = new LinkedHashMap<>();
+        List<String> notifiableUrls = new ArrayList<>();
 
         for (NormalizedReportDto dto : reports) {
             summary.total++;
@@ -171,11 +185,11 @@ public class IngestionService {
                 revisionRepository.flush();
                 summary.inserted++;
 
-                try {
-                    matchingService.evaluateMatchesForReport(report, revision);
-                } catch (Exception e) {
-                    log.warn("Matching evaluation failed for new report {}:{}: {}",
-                            report.getSource(), report.getSourceEventId(), e.getMessage());
+                matchingActions.put(report.getId(),
+                        () -> matchingService.evaluateMatchesForReport(report, revision));
+                if (revision.getMagnitudeValue() != null && revision.getMagnitudeValue() >= indexNowMinMagnitude) {
+                    notifiableUrls.add("/?event=" + report.getSource().toLowerCase(Locale.ROOT)
+                            + ":" + report.getSourceEventId());
                 }
             } else {
                 SourceReport report = existingOpt.get();
@@ -205,16 +219,30 @@ public class IngestionService {
                     revisionRepository.flush();
                     summary.updated++;
 
-                    try {
-                        matchingService.handleRevisionChange(report, newRevision);
-                    } catch (Exception e) {
-                        log.warn("Matching re-evaluation failed for revised report {}:{}: {}",
-                                report.getSource(), report.getSourceEventId(), e.getMessage());
-                    }
+                    matchingActions.put(report.getId(),
+                            () -> matchingService.handleRevisionChange(report, newRevision));
                 }
             }
         }
 
+        if (!matchingActions.isEmpty()) {
+            // Matching needs committed reports and revisions in its independent transactions.
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    matchingActions.forEach((reportId, action) -> {
+                        try {
+                            action.run();
+                        } catch (Exception e) {
+                            log.warn("Matching failed for report {}: {}", reportId, e.getMessage());
+                        }
+                    });
+                    if (!notifiableUrls.isEmpty()) {
+                        indexNowService.submitUrls(notifiableUrls);
+                    }
+                }
+            });
+        }
         return summary;
     }
 

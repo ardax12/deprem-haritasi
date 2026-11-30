@@ -1,7 +1,6 @@
 package com.ag.deprem.service;
 
 import com.ag.deprem.model.dto.ArchiveManifestDto;
-import com.ag.deprem.model.entity.SourceReport;
 import com.ag.deprem.model.entity.SourceReportRevision;
 import com.ag.deprem.repository.SourceReportRepository;
 import com.ag.deprem.repository.SourceReportRevisionRepository;
@@ -17,6 +16,7 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Set;
+import java.util.UUID;
 import java.util.stream.Collectors;
 
 @Service
@@ -64,10 +64,9 @@ public class DataRetentionService {
                 return;
             }
 
-            Set<SourceReport> oldReportsSet = expiredRevisions.stream()
-                    .map(SourceReportRevision::getSourceReport)
+            Set<UUID> oldReportIds = expiredRevisions.stream()
+                    .map(revision -> revision.getSourceReport().getId())
                     .collect(Collectors.toSet());
-            List<SourceReport> oldReports = List.copyOf(oldReportsSet);
 
             Instant minOccurredAt = expiredRevisions.stream()
                     .map(SourceReportRevision::getOccurredAt)
@@ -76,7 +75,7 @@ public class DataRetentionService {
 
             if (dryRun) {
                 log.info("Data retention [DRY-RUN]: Would export & purge {} reports ({} revisions) from {} to {}. Skipping deletion.",
-                        oldReports.size(), expiredRevisions.size(), minOccurredAt, cutoff);
+                        oldReportIds.size(), expiredRevisions.size(), minOccurredAt, cutoff);
                 return;
             }
 
@@ -97,11 +96,10 @@ public class DataRetentionService {
                         shardVersion, manifest.getRecordCount(), manifest.getChecksum());
             }
 
-            sourceReportRepository.deleteAll(oldReports);
-            sourceReportRepository.flush();
+            int deletedReports = sourceReportRepository.deleteByIdIn(oldReportIds);
             int purgedGroups = eventGroupRepository.deleteEmptyGroups();
             log.info("Data retention cleanup completed: safely removed {} old reports, their revisions, and {} empty event groups.",
-                    oldReports.size(), purgedGroups);
+                    deletedReports, purgedGroups);
         } catch (Exception e) {
             log.error("Error during data retention cleanup: {}", e.getMessage(), e);
         }

@@ -20,6 +20,7 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -70,6 +71,21 @@ class FeltReportServiceTest {
         highFloor.setFeltLevel("STRONG"); // 6.0
         highFloor.setBuildingFloor(8);    // floor > 1 -> damp = min(0.2 * 7, 1.5) = 1.4 -> 4.6 -> 5
         assertThat(service.calculateEmsIntensity(highFloor)).isEqualTo(5);
+    }
+
+    @Test
+    void scoresLowercaseOptionsUnderTurkishLocale() {
+        Locale previous = Locale.getDefault();
+        try {
+            Locale.setDefault(Locale.forLanguageTag("tr-TR"));
+            FeltReportRequestDto report = new FeltReportRequestDto();
+            report.setFeltLevel("moderate");
+            report.setMotionType("rapid_shaking");
+            report.setReaction("surprised");
+            assertThat(service.calculateEmsIntensity(report)).isEqualTo(5);
+        } finally {
+            Locale.setDefault(previous);
+        }
     }
 
     @Test

@@ -4,12 +4,16 @@ import com.ag.deprem.model.dto.AfadRawEventDto;
 import com.ag.deprem.model.dto.FeltReportRequestDto;
 import com.ag.deprem.repository.FeltReportRepository;
 import com.ag.deprem.repository.SourceReportRepository;
+import com.ag.deprem.service.FeltReportService;
 import com.ag.deprem.service.IngestionService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
+import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
@@ -19,6 +23,8 @@ import tools.jackson.databind.ObjectMapper;
 import java.io.InputStream;
 import java.util.List;
 
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
@@ -152,39 +158,72 @@ class FeltReportControllerTest {
         request.setProvince("Ankara");
         String json = objectMapper.writeValueAsString(request);
 
-        // Client attempts to spoof by injecting leading fake IP in X-Forwarded-For: "1.2.3.4, 198.51.100.50"
-        // Backend extracts rightmost hop: 198.51.100.50
+        // Ingress appends the authoritative address as a separate forwarded header field.
+        // The backend uses 198.51.100.50.
         mockMvc.perform(post("/api/v1/earthquakes/" + eventId + "/felt-reports")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(json)
-                        .header("X-Forwarded-For", "1.2.3.4, 198.51.100.50"))
+                        .header("X-Real-IP", "192.0.2.1")
+                        .header("X-Forwarded-For", "1.2.3.4", "198.51.100.50"))
                 .andExpect(status().isCreated());
 
-        // Attacker attempts second submission changing the spoofed front IP: "5.6.7.8, 198.51.100.50"
-        // Since rightmost is still 198.51.100.50, duplicate check blocks it!
+        // The second submission changes both untrusted addresses.
+        // The rightmost address is unchanged, so the duplicate check rejects it.
         mockMvc.perform(post("/api/v1/earthquakes/" + eventId + "/felt-reports")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(json)
+                        .header("X-Real-IP", "192.0.2.2")
                         .header("X-Forwarded-For", "5.6.7.8, 198.51.100.50"))
                 .andExpect(status().isConflict());
+    }
 
-        // X-Real-IP takes precedence over X-Forwarded-For
-        FeltReportRequestDto request2 = new FeltReportRequestDto();
-        request2.setFeltLevel("MODERATE");
-        request2.setProvince("Bursa");
-        mockMvc.perform(post("/api/v1/earthquakes/" + eventId + "/felt-reports")
+    @Test
+    void ignoresRealIpWithNoForwardedForHeader() throws Exception {
+        String path = "/api/v1/earthquakes/afad:731199/felt-reports";
+        String json = """
+                {"feltLevel":"WEAK"}
+                """;
+
+        mockMvc.perform(post(path)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(request2))
-                        .header("X-Real-IP", "192.0.2.1")
-                        .header("X-Forwarded-For", "9.9.9.9"))
+                        .content(json)
+                        .header("X-Real-IP", "192.0.2.1"))
                 .andExpect(status().isCreated());
 
-        // Second submission with same X-Real-IP blocked
-        mockMvc.perform(post("/api/v1/earthquakes/" + eventId + "/felt-reports")
+        mockMvc.perform(post(path)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(request2))
-                        .header("X-Real-IP", "192.0.2.1")
-                        .header("X-Forwarded-For", "8.8.8.8"))
+                        .content(json)
+                        .header("X-Real-IP", "192.0.2.2"))
                 .andExpect(status().isConflict());
+    }
+
+    @Test
+    void prefersRealIpWhenTrustIsEnabled() {
+        FeltReportService service = mock(FeltReportService.class);
+        FeltReportController controller = new FeltReportController(service, true);
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.addHeader("X-Real-IP", "192.0.2.1");
+        request.addHeader("CF-Connecting-IP", "192.0.2.2");
+        request.addHeader("X-Forwarded-For", "192.0.2.3");
+
+        controller.getFeltSummary("afad:731199", request);
+
+        verify(service).getSummary("afad:731199", "192.0.2.1");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "{}",
+            "{\"feltLevel\":\" \"}",
+            "{\"feltLevel\":\"WEAK\",\"motionType\":\"ARBITRARY_SPAM\"}",
+            "{\"feltLevel\":\"WEAK\",\"reaction\":\"ARBITRARY_SPAM\"}",
+            "{\"feltLevel\":\"WEAK\",\"damageObserved\":\"ARBITRARY_SPAM\"}"
+    })
+    void rejectsMissingFeltLevelAndUnsupportedOptions(String json) throws Exception {
+        mockMvc.perform(post("/api/v1/earthquakes/afad:731199/felt-reports")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.type").value("urn:deprem:bad-request-validation"));
     }
 }

@@ -11,6 +11,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.io.InputStream;
@@ -18,6 +20,10 @@ import java.util.List;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 
 @SpringBootTest
 @Transactional
@@ -32,12 +38,47 @@ class IngestionServiceTest {
     @Autowired
     private SourceReportRevisionRepository revisionRepository;
 
+    @MockitoSpyBean
+    private EventMatchingService matchingService;
+
+    @MockitoSpyBean
+    private IndexNowService indexNowService;
+
     private ObjectMapper objectMapper;
 
     @BeforeEach
     void setUp() {
         reportRepository.deleteAll();
         objectMapper = new ObjectMapper();
+    }
+
+    @Test
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    void commitsReportsAndNotifiesIndexNowEvenWhenMatchingFails() throws Exception {
+        List<AfadRawEventDto> samples;
+        try (InputStream input = getClass().getResourceAsStream("/fixtures/afad/afad_sample_events.json")) {
+            samples = objectMapper.readValue(input, new TypeReference<>() {});
+        }
+        AfadRawEventDto significantEvent = samples.get(0);
+        significantEvent.setMagnitude("4.0");
+        samples.get(1).setMagnitude("3.9");
+        doThrow(new IllegalStateException("matching failed"))
+                .when(matchingService).evaluateMatchesForReport(any(), any());
+
+        try {
+            assertEquals(2, ingestionService.ingestAfadEvents(samples).getInserted());
+            assertEquals(2, reportRepository.count());
+            assertEquals(2, revisionRepository.count());
+
+            assertEquals(2, ingestionService.ingestAfadEvents(samples).getUnchanged());
+            significantEvent.setMagnitude("4.1");
+            assertEquals(1, ingestionService.ingestAfadEvents(samples).getUpdated());
+
+            verify(indexNowService).submitUrls(List.of("/?event=afad:" + significantEvent.getEventId()));
+            verifyNoMoreInteractions(indexNowService);
+        } finally {
+            reportRepository.deleteAll();
+        }
     }
 
     @Test

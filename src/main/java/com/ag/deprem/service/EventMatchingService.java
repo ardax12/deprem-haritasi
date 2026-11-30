@@ -13,6 +13,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Duration;
@@ -87,7 +88,7 @@ public class EventMatchingService {
     /**
      * Evaluates matches for a newly created or updated SourceReportRevision against other sources.
      */
-    @Transactional
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void evaluateMatchesForReport(SourceReport report, SourceReportRevision currentRev) {
         if (report == null || currentRev == null) {
             return;
@@ -336,7 +337,7 @@ public class EventMatchingService {
     /**
      * Re-evaluates matches when a revision changes by marking previous matches as SUPERSEDED.
      */
-    @Transactional
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void handleRevisionChange(SourceReport report, SourceReportRevision newRevision) {
         List<EventMatch> existingMatches = matchRepository.findAllByReportId(report.getId());
         Instant now = Instant.now();

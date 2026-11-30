@@ -10,18 +10,17 @@ import com.ag.deprem.repository.EventGroupRepository;
 import com.ag.deprem.repository.EventMatchRepository;
 import com.ag.deprem.repository.SourceReportRepository;
 import com.ag.deprem.repository.SourceReportRevisionRepository;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 @SpringBootTest
-@Transactional
 class EventMatchingServiceTest {
 
     @Autowired
@@ -43,7 +42,8 @@ class EventMatchingServiceTest {
     private EventGroupMemberRepository memberRepository;
 
     @BeforeEach
-    void setUp() {
+    @AfterEach
+    void clearDatabase() {
         memberRepository.deleteAll();
         groupRepository.deleteAll();
         matchRepository.deleteAll();

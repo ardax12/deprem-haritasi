@@ -3,6 +3,52 @@ import type { EarthquakeItem } from '../types/earthquake';
 import { parseItemLocation } from '../utils/locationHelper';
 import { findProvinceByName } from '../data/provinces';
 
+const FAQ_PAGE_SCHEMA = {
+  '@type': 'FAQPage',
+  mainEntity: [
+    {
+      '@type': 'Question',
+      name: 'Türkiye Deprem Haritası verileri nereden alınmaktadır?',
+      acceptedAnswer: {
+        '@type': 'Answer',
+        text: 'Haritada sunulan tüm sarsıntı verileri, T.C. İçişleri Bakanlığı Afet ve Acil Durum Yönetimi Başkanlığı (AFAD) Deprem Dairesi Başkanlığı açık servislerinden otomatik olarak çekilmektedir.'
+      }
+    },
+    {
+      '@type': 'Question',
+      name: 'AFAD ile Kandilli Rasathanesi deprem verileri arasında neden fark olabilir?',
+      acceptedAnswer: {
+        '@type': 'Answer',
+        text: 'AFAD ve Kandilli Rasathanesi farklı sismik istasyon ağlarına ve farklı jeolojik hesaplama modellerine sahiptir. Depremin ilk anlarında otomatik hesaplamalar farklılık gösterebilir; sismologların manuel revizyonları sonrasında veriler birbirine yaklaşır.'
+      }
+    },
+    {
+      '@type': 'Question',
+      name: 'Deprem büyüklük türleri (Mw, ML, Md) ne anlama gelir?',
+      acceptedAnswer: {
+        '@type': 'Answer',
+        text: 'Mw (Moment Büyüklüğü), açığa çıkan fiziksel enerjiyi ölçen en güvenilir büyüklük birimidir. ML (Yerel Büyüklük / Richter), yerel sismografların genliğine dayanır. Md (Süreye Bağlı Büyüklük) ise sarsıntı sinyalinin süresinden hesaplanır.'
+      }
+    },
+    {
+      '@type': 'Question',
+      name: 'Deprem haritası verileri ne sıklıkla güncellenir?',
+      acceptedAnswer: {
+        '@type': 'Answer',
+        text: 'Uygulama arka planda 5 dakikada bir otomatik olarak güncellenir. Ayrıca kullanıcılar arayüzdeki \'Yenile\' butonunu kullanarak istedikleri an en güncel sarsıntıları sorgulayabilir.'
+      }
+    },
+    {
+      '@type': 'Question',
+      name: 'Deprem izleme haritası mobil cihazlarda ve çevrimdışı çalışır mı?',
+      acceptedAnswer: {
+        '@type': 'Answer',
+        text: 'Evet. Proje Aşamalı Web Uygulaması (PWA) olarak geliştirilmiştir. Akıllı telefonunuza ana ekran uygulaması olarak yüklenebilir ve internet kesintilerinde cihaz hafızasına alınan son depremleri göstermeye devam eder.'
+      }
+    }
+  ]
+};
+
 interface UseSeoOptions {
   provinceName?: string | null;
   activeItem?: EarthquakeItem | null;
@@ -72,9 +118,8 @@ export function useSeo({ provinceName, activeItem, totalCount, latestItem }: Use
     setOgTag('og:url', canonicalUrl);
 
     // Build Schema.org JSON-LD graph (GEO / WebApplication & BreadcrumbList standard)
-    const jsonLdGraph: any[] = [
+    const jsonLdGraph: Record<string, unknown>[] = [
       {
-        '@context': 'https://schema.org',
         '@type': 'WebApplication',
         '@id': `${origin}/#webapp`,
         name: 'Türkiye Deprem Haritası',
@@ -92,7 +137,6 @@ export function useSeo({ provinceName, activeItem, totalCount, latestItem }: Use
         }
       },
       {
-        '@context': 'https://schema.org',
         '@type': 'WebSite',
         '@id': `${origin}/#website`,
         url: `${origin}/`,
@@ -105,7 +149,6 @@ export function useSeo({ provinceName, activeItem, totalCount, latestItem }: Use
         inLanguage: 'tr'
       },
       {
-        '@context': 'https://schema.org',
         '@type': 'BreadcrumbList',
         itemListElement: [
           {
@@ -121,14 +164,14 @@ export function useSeo({ provinceName, activeItem, totalCount, latestItem }: Use
             item: `${origin}/son-depremler/${provinceSlug}`
           }] : [])
         ]
-      }
+      },
+      { ...FAQ_PAGE_SCHEMA, '@id': `${origin}/#faq` }
     ];
 
     if (activeItem) {
       const loc = parseItemLocation(activeItem);
       const srcName = activeItem.source === 'KOERI' ? 'Kandilli Rasathanesi' : 'AFAD';
       jsonLdGraph.push({
-        '@context': 'https://schema.org',
         '@type': 'Event',
         '@id': `${origin}/?event=${encodeURIComponent(activeItem.id)}`,
         name: `${loc.displayTitle} Depremi`,

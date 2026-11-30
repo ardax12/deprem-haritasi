@@ -4,23 +4,25 @@ import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 
 public class FeltReportRequestDto {
 
+    @NotBlank(message = "Hissedilme seviyesi zorunludur")
     @Pattern(regexp = "^(?i)(NOT_FELT|WEAK|MODERATE|STRONG|VIOLENT)$", message = "Geçersiz hissedilme seviyesi")
     private String feltLevel;       // NOT_FELT, WEAK, MODERATE, STRONG, VIOLENT
 
-    @Size(max = 30, message = "Hareket türü en fazla 30 karakter olabilir")
+    @Pattern(regexp = "(?i)SLOW_SWAYING|RAPID_SHAKING|JOLTING|VIBRATION", message = "Geçersiz hareket türü")
     private String motionType;      // SLOW_SWAYING, RAPID_SHAKING, JOLTING, VIBRATION
 
-    @Size(max = 30, message = "Tepki en fazla 30 karakter olabilir")
+    @Pattern(regexp = "(?i)NO_REACTION|SURPRISED|FRIGHTENED|RAN_OUTSIDE", message = "Geçersiz tepki değeri")
     private String reaction;        // NO_REACTION, SURPRISED, FRIGHTENED, RAN_OUTSIDE
 
     private Boolean soundHeard;     // true / false
 
-    @Size(max = 30, message = "Gözlenen hasar en fazla 30 karakter olabilir")
+    @Pattern(regexp = "(?i)NONE|HAIRLINE_CRACKS|OBJECTS_TOPPLED|STRUCTURAL", message = "Geçersiz hasar değeri")
     private String damageObserved;  // NONE, HAIRLINE_CRACKS, OBJECTS_TOPPLED, STRUCTURAL
 
     @Min(value = 0, message = "Bina katı 0 veya daha büyük olmalıdır")

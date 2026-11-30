@@ -40,6 +40,13 @@ public class IndexNowService {
         return enabled;
     }
 
+    static String resolveBaseUrl(String baseUrl) {
+        String effectiveBase = baseUrl == null || baseUrl.isBlank()
+                ? "https://depremizleme.com"
+                : baseUrl.trim();
+        return effectiveBase.replaceAll("/+$", "");
+    }
+
     private static String escapeJson(String s) {
         if (s == null) return "";
         return s.replace("\\", "\\\\")
@@ -61,7 +68,7 @@ public class IndexNowService {
 
         return CompletableFuture.supplyAsync(() -> {
             try {
-                String cleanBase = baseUrl.replaceAll("/+$", "");
+                String cleanBase = resolveBaseUrl(baseUrl);
                 String host = URI.create(cleanBase).getHost();
                 if (host == null || host.isBlank()) {
                     host = "depremizleme.com";

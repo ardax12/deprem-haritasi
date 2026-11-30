@@ -5,6 +5,7 @@ import com.ag.deprem.model.dto.ArchiveShardDto;
 import com.ag.deprem.model.dto.EarthquakeItemDto;
 import com.ag.deprem.model.dto.MagnitudeDto;
 import com.ag.deprem.model.entity.ArchiveManifest;
+import com.ag.deprem.model.entity.EventMatch;
 import com.ag.deprem.model.entity.SourceReport;
 import com.ag.deprem.model.entity.SourceReportRevision;
 import com.ag.deprem.repository.ArchiveManifestRepository;
@@ -24,8 +25,11 @@ import java.nio.file.Paths;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
+import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -70,8 +74,19 @@ public class ArchiveExporterService {
         log.info("Exporting archive shard '{}' for interval [{} to {}]", archiveVersion, start, end);
 
         List<SourceReportRevision> revisions = revisionRepository.findAllCurrentRevisionsBetween(start, end);
+        List<UUID> reportIds = revisions.stream()
+                .map(revision -> revision.getSourceReport().getId())
+                .distinct()
+                .toList();
+        Map<UUID, EventMatch> activeMatchByReportId = new HashMap<>();
+        if (!reportIds.isEmpty()) {
+            for (EventMatch match : matchRepository.findActiveMatchesByReportIds(reportIds)) {
+                activeMatchByReportId.putIfAbsent(match.getLeftReport().getId(), match);
+                activeMatchByReportId.putIfAbsent(match.getRightReport().getId(), match);
+            }
+        }
         List<EarthquakeItemDto> items = revisions.stream()
-                .map(this::mapToItemDto)
+                .map(revision -> mapToItemDto(revision, activeMatchByReportId.get(revision.getSourceReport().getId())))
                 .toList();
 
         Instant now = Instant.now();
@@ -252,7 +267,7 @@ public class ArchiveExporterService {
         );
     }
 
-    private EarthquakeItemDto mapToItemDto(SourceReportRevision rev) {
+    private EarthquakeItemDto mapToItemDto(SourceReportRevision rev, EventMatch activeMatch) {
         EarthquakeItemDto dto = new EarthquakeItemDto();
         SourceReport report = rev.getSourceReport();
 
@@ -279,14 +294,12 @@ public class ArchiveExporterService {
         dto.setMagMl(rev.getMagMl());
         dto.setMagMw(rev.getMagMw());
 
-        List<com.ag.deprem.model.entity.EventMatch> matches = matchRepository.findAllByReportId(report.getId());
-        for (com.ag.deprem.model.entity.EventMatch m : matches) {
-            if ("AUTO_MATCHED".equals(m.getStatus()) || "MANUAL_MATCHED".equals(m.getStatus())) {
-                dto.setMatchStatus(m.getStatus());
-                SourceReport partner = m.getLeftReport().getId().equals(report.getId()) ? m.getRightReport() : m.getLeftReport();
-                dto.setMatchedEventId(partner.getSourceEventId());
-                break;
-            }
+        if (activeMatch != null) {
+            dto.setMatchStatus(activeMatch.getStatus());
+            SourceReport partner = activeMatch.getLeftReport().getId().equals(report.getId())
+                    ? activeMatch.getRightReport()
+                    : activeMatch.getLeftReport();
+            dto.setMatchedEventId(partner.getSource().toLowerCase(Locale.ROOT) + ":" + partner.getSourceEventId());
         }
 
         return dto;

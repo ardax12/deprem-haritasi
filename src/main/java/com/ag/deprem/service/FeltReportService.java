@@ -27,6 +27,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.NoSuchElementException;
 import java.util.Set;
 import java.util.UUID;
@@ -87,11 +88,11 @@ public class FeltReportService {
         entity.setReportedAt(Instant.now());
         entity.setCreatedAt(Instant.now());
         entity.setIpHash(ipHash);
-        entity.setFeltLevel(request.getFeltLevel() != null ? request.getFeltLevel().toUpperCase().trim() : "MODERATE");
-        entity.setMotionType(request.getMotionType() != null ? request.getMotionType().toUpperCase().trim() : null);
-        entity.setReaction(request.getReaction() != null ? request.getReaction().toUpperCase().trim() : null);
+        entity.setFeltLevel(request.getFeltLevel() != null ? request.getFeltLevel().toUpperCase(Locale.ROOT).trim() : "MODERATE");
+        entity.setMotionType(request.getMotionType() != null ? request.getMotionType().toUpperCase(Locale.ROOT).trim() : null);
+        entity.setReaction(request.getReaction() != null ? request.getReaction().toUpperCase(Locale.ROOT).trim() : null);
         entity.setSoundHeard(request.getSoundHeard());
-        entity.setDamageObserved(request.getDamageObserved() != null ? request.getDamageObserved().toUpperCase().trim() : "NONE");
+        entity.setDamageObserved(request.getDamageObserved() != null ? request.getDamageObserved().toUpperCase(Locale.ROOT).trim() : "NONE");
         entity.setBuildingFloor(request.getBuildingFloor());
 
         // KVKK / GDPR compliance: Coarse coordinates rounded to 2 decimal places (~1.1 km)
@@ -177,7 +178,7 @@ public class FeltReportService {
     public int calculateEmsIntensity(FeltReportRequestDto req) {
         double score = 3.0; // default baseline
 
-        String level = req.getFeltLevel() != null ? req.getFeltLevel().toUpperCase() : "MODERATE";
+        String level = req.getFeltLevel() != null ? req.getFeltLevel().toUpperCase(Locale.ROOT) : "MODERATE";
         switch (level) {
             case "NOT_FELT" -> score = 1.0;
             case "WEAK" -> score = 2.5;
@@ -188,7 +189,7 @@ public class FeltReportService {
         }
 
         if (req.getMotionType() != null) {
-            switch (req.getMotionType().toUpperCase()) {
+            switch (req.getMotionType().toUpperCase(Locale.ROOT)) {
                 case "SLOW_SWAYING" -> score += 0.2;
                 case "RAPID_SHAKING" -> score += 0.5;
                 case "JOLTING" -> score += 0.7;
@@ -197,7 +198,7 @@ public class FeltReportService {
         }
 
         if (req.getReaction() != null) {
-            switch (req.getReaction().toUpperCase()) {
+            switch (req.getReaction().toUpperCase(Locale.ROOT)) {
                 case "SURPRISED" -> score += 0.3;
                 case "FRIGHTENED" -> score += 0.8;
                 case "RAN_OUTSIDE" -> score += 1.2;
@@ -209,7 +210,7 @@ public class FeltReportService {
         }
 
         if (req.getDamageObserved() != null) {
-            switch (req.getDamageObserved().toUpperCase()) {
+            switch (req.getDamageObserved().toUpperCase(Locale.ROOT)) {
                 case "HAIRLINE_CRACKS" -> score += 1.5;
                 case "OBJECTS_TOPPLED" -> score += 1.0;
                 case "STRUCTURAL" -> score += 2.5;
@@ -235,7 +236,7 @@ public class FeltReportService {
     }
 
     private String formatReactionText(String reaction) {
-        return switch (reaction.toUpperCase()) {
+        return switch (reaction.toUpperCase(Locale.ROOT)) {
             case "RAN_OUTSIDE" -> "Pek çok kişi dışarı çıktı";
             case "FRIGHTENED" -> "Korku ve panik hissedildi";
             case "SURPRISED" -> "Şaşkınlık ve hafif tedirginlik";

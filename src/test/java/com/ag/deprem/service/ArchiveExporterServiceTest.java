@@ -2,6 +2,9 @@ package com.ag.deprem.service;
 
 import com.ag.deprem.model.dto.AfadRawEventDto;
 import com.ag.deprem.model.dto.ArchiveManifestDto;
+import com.ag.deprem.model.dto.ArchiveShardDto;
+import com.ag.deprem.model.entity.EventMatch;
+import com.ag.deprem.model.entity.SourceReport;
 import com.ag.deprem.repository.ArchiveManifestRepository;
 import com.ag.deprem.repository.EventMatchRepository;
 import com.ag.deprem.repository.SourceReportRepository;
@@ -20,8 +23,14 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
+import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.anyCollection;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
+import static org.mockito.Mockito.when;
 
 @SpringBootTest
 class ArchiveExporterServiceTest {
@@ -67,6 +76,34 @@ class ArchiveExporterServiceTest {
                 objectMapper,
                 tempArchiveDir.toString()
         );
+    }
+
+    @Test
+    void exportsCanonicalMatchIdWithOneBatchLookup() throws Exception {
+        SourceReport report = reportRepository.findBySourceAndSourceEventId("AFAD", "731199").orElseThrow();
+        SourceReport partner = new SourceReport();
+        partner.setId(UUID.randomUUID());
+        partner.setSource("KOERI");
+        partner.setSourceEventId("partner");
+        EventMatch match = new EventMatch();
+        match.setLeftReport(report);
+        match.setRightReport(partner);
+        match.setStatus("AUTO_MATCHED");
+        EventMatchRepository matches = mock(EventMatchRepository.class);
+        when(matches.findActiveMatchesByReportIds(anyCollection())).thenReturn(List.of(match));
+        ArchiveExporterService exporter = new ArchiveExporterService(
+                revisionRepository, manifestRepository, matches, objectMapper, tempArchiveDir.toString());
+
+        exporter.exportArchive(Instant.EPOCH, Instant.now().plus(1, ChronoUnit.DAYS), "batch-test");
+
+        try (InputStream input = Files.newInputStream(tempArchiveDir.resolve("batch-test.json"))) {
+            ArchiveShardDto shard = objectMapper.readValue(input, ArchiveShardDto.class);
+            assertEquals("koeri:partner", shard.getItems().stream()
+                    .filter(item -> item.getId().equals("afad:731199"))
+                    .findFirst().orElseThrow().getMatchedEventId());
+        }
+        verify(matches).findActiveMatchesByReportIds(anyCollection());
+        verifyNoMoreInteractions(matches);
     }
 
     @Test
