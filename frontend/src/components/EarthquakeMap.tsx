@@ -17,9 +17,12 @@ import {
   formatSourceLabel,
   formatTsiWithUtc
 } from '../utils/formatters';
+import { IconResetView } from './Icons';
 
 setWorkerUrl(maplibreWorkerUrl);
 const turkishDarkStyle = turkishDarkStyleJson as unknown as StyleSpecification;
+const DEFAULT_MAP_CENTER: [number, number] = [35.2433, 38.9637];
+const DEFAULT_MAP_ZOOM = 5.5;
 
 let cachedFaultsGeoJson: FeatureCollection | null = null;
 async function loadFaultsGeoJson(): Promise<FeatureCollection> {
@@ -640,8 +643,8 @@ export const EarthquakeMap: React.FC<EarthquakeMapProps> = ({
     const map = new Map({
       container: mapContainerRef.current,
       style: turkishDarkStyle,
-      center: [35.2433, 38.9637], // Turkey center
-      zoom: 5.5,
+      center: DEFAULT_MAP_CENTER, // Turkey center
+      zoom: DEFAULT_MAP_ZOOM,
       attributionControl: false,
       maxBounds: [
         [20.0, 32.0], // Southwest boundary
@@ -652,16 +655,28 @@ export const EarthquakeMap: React.FC<EarthquakeMapProps> = ({
     mapRef.current = map;
     styleReadyRef.current = false;
 
+    const isCompactViewport = typeof window !== 'undefined' && window.innerWidth <= 900;
     map.addControl(new NavigationControl({ showCompass: true }), 'top-right');
     map.addControl(new ScaleControl({ unit: 'metric' }), 'bottom-left');
     map.addControl(new AttributionControl({
-      compact: false,
+      compact: isCompactViewport,
       customAttribution: '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> | <a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a> | MTA Diri Faylar'
     }), 'bottom-right');
+
+    const collapseCompactAttribution = () => {
+      if (!isCompactViewport || !mapContainerRef.current) return;
+      const attribEl = mapContainerRef.current.querySelector<HTMLElement>('.maplibregl-ctrl-attrib.maplibregl-compact');
+      if (attribEl) {
+        attribEl.removeAttribute('open');
+        attribEl.classList.remove('maplibregl-compact-show');
+      }
+    };
+    collapseCompactAttribution();
 
     const handleLoaded = () => {
       if (mapRef.current !== map) return;
       styleReadyRef.current = true;
+      collapseCompactAttribution();
       applyTurkishLabels(map);
       ensureEarthquakeLayers(map);
       if (showFaultsRef.current) {
@@ -788,9 +803,46 @@ export const EarthquakeMap: React.FC<EarthquakeMapProps> = ({
     return () => window.cancelAnimationFrame(rafId);
   }, [isVisible]);
 
+  const handleResetMapView = useCallback(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    if (popupRef.current) {
+      popupRef.current.remove();
+      popupRef.current = null;
+    }
+    if (faultPopupRef.current) {
+      faultPopupRef.current.remove();
+      faultPopupRef.current = null;
+    }
+
+    const cameraOptions = {
+      center: DEFAULT_MAP_CENTER,
+      zoom: DEFAULT_MAP_ZOOM,
+      bearing: 0,
+      pitch: 0
+    };
+
+    if (prefersReducedMotion()) {
+      map.jumpTo(cameraOptions);
+    } else {
+      map.flyTo({ ...cameraOptions, duration: 700, essential: true });
+    }
+  }, []);
+
   return (
     <div className="map-wrapper" aria-label="Deprem Haritası">
       <div ref={mapContainerRef} className="map-container" />
+
+      <button
+        type="button"
+        className="btn-map-reset"
+        onClick={handleResetMapView}
+        title="Haritayı sıfırla"
+        aria-label="Harita görünümünü sıfırla"
+      >
+        <IconResetView size={15} />
+      </button>
 
       {/* MTA Faults Toggle & Legend */}
       <div className="map-fault-controls">
@@ -823,8 +875,8 @@ export const EarthquakeMap: React.FC<EarthquakeMapProps> = ({
       <div className="map-legend">
         <span className="legend-title">Büyüklük:</span>
         <span className="legend-item"><span className="legend-dot dot-green" /> &lt; 3.0</span>
-        <span className="legend-item"><span className="legend-dot dot-yellow" /> 3.0 - 4.5</span>
-        <span className="legend-item"><span className="legend-dot dot-orange" /> 4.5 - 6.0</span>
+        <span className="legend-item"><span className="legend-dot dot-yellow" /> 3.0–4.4</span>
+        <span className="legend-item"><span className="legend-dot dot-orange" /> 4.5–5.9</span>
         <span className="legend-item"><span className="legend-dot dot-red" /> &ge; 6.0</span>
       </div>
     </div>

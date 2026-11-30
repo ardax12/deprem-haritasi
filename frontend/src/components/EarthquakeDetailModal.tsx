@@ -576,28 +576,6 @@ export const EarthquakeDetailModal: React.FC<EarthquakeDetailModalProps> = ({
             </div>
           )}
         </div>
-
-        <div className="modal-footer">
-          <button
-            type="button"
-            className="btn-modal-share-secondary"
-            onClick={handleShare}
-            aria-label="Deprem bağlantısını kopyala veya paylaş"
-          >
-            {copied ? (
-              <>
-                <IconCheck size={16} />
-                <span>Bağlantı Kopyalandı</span>
-              </>
-            ) : (
-              <>
-                <IconShare size={16} />
-                <span>Bağlantıyı Paylaş</span>
-              </>
-            )}
-          </button>
-          <button type="button" className="btn-modal-primary" onClick={onClose}>Tamam</button>
-        </div>
       </div>
     </div>
   );

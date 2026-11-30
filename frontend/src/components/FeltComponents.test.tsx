@@ -54,6 +54,7 @@ describe('FeltSummaryCard', () => {
     expect(screen.getByText('Hissedilme verileri yükleniyor...')).toBeInTheDocument();
     expect(await screen.findByText(/henüz vatandaş bildirimi girilmedi/i)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /İlk Bildirimi Siz Yapın/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Hissettiniz mi/i })).not.toBeInTheDocument();
   });
 
   it('renders populated EMS-98 summary, expandable provinces, and reported badge', async () => {

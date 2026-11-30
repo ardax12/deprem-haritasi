@@ -1,11 +1,14 @@
 import React, { useMemo } from 'react';
 import type { EarthquakeItem, FilterParams } from '../types/earthquake';
+import type { MagnitudeTierFilter } from '../utils/eventGrouping';
 import { getMagnitudeTier } from '../utils/formatters';
 
 interface ActivitySummaryStripProps {
   items: EarthquakeItem[];
   timeRange: FilterParams['timeRange'];
   nowMs?: number;
+  activeTier?: MagnitudeTierFilter;
+  onSelectTier?: (tier: MagnitudeTierFilter) => void;
 }
 
 const BUCKET_COUNT = 12;
@@ -24,10 +27,56 @@ const RANGE_LABELS: Record<FilterParams['timeRange'], string> = {
   '30d': 'Son 30g'
 };
 
+interface TierDef {
+  id: Exclude<MagnitudeTierFilter, null>;
+  className: string;
+  label: string;
+  ariaLabel: string;
+}
+
+const TIER_DEFS: readonly TierDef[] = [
+  { id: 'green', className: 'tier-green', label: '<3.0', ariaLabel: 'Büyüklük 3.0 altı' },
+  { id: 'yellow', className: 'tier-yellow', label: '3.0–4.4', ariaLabel: 'Büyüklük 3.0 ile 4.4 arası' },
+  { id: 'orange', className: 'tier-orange', label: '4.5–5.9', ariaLabel: 'Büyüklük 4.5 ile 5.9 arası' },
+  { id: 'red', className: 'tier-red', label: '≥6.0', ariaLabel: 'Büyüklük 6.0 ve üzeri' }
+];
+
+function formatBucketRangeLabel(
+  startMs: number,
+  endMs: number,
+  timeRange: FilterParams['timeRange']
+): string {
+  try {
+    const startDate = new Date(startMs);
+    const endDate = new Date(endMs);
+    if (timeRange === '24h') {
+      const fmt = new Intl.DateTimeFormat('tr-TR', {
+        timeZone: 'Europe/Istanbul',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false
+      });
+      return `${fmt.format(startDate)}–${fmt.format(endDate)} TSİ`;
+    }
+    const fmt = new Intl.DateTimeFormat('tr-TR', {
+      timeZone: 'Europe/Istanbul',
+      day: '2-digit',
+      month: 'short'
+    });
+    const a = fmt.format(startDate);
+    const b = fmt.format(endDate);
+    return a === b ? a : `${a}–${b}`;
+  } catch {
+    return RANGE_LABELS[timeRange];
+  }
+}
+
 export const ActivitySummaryStrip: React.FC<ActivitySummaryStripProps> = ({
   items,
   timeRange,
-  nowMs
+  nowMs,
+  activeTier = null,
+  onSelectTier
 }) => {
   const stats = useMemo(() => {
     const tiers = { green: 0, yellow: 0, orange: 0, red: 0, gray: 0 };
@@ -61,7 +110,14 @@ export const ActivitySummaryStrip: React.FC<ActivitySummaryStripProps> = ({
     }
 
     const maxBucket = Math.max(1, ...buckets);
-    return { tiers, buckets, maxBucket };
+    const bucketLabels = buckets.map((_, idx) => {
+      if (maxTs <= 0) return RANGE_LABELS[timeRange];
+      const bStart = startMs + idx * bucketWidthMs;
+      const bEnd = bStart + bucketWidthMs;
+      return formatBucketRangeLabel(bStart, bEnd, timeRange);
+    });
+
+    return { tiers, buckets, maxBucket, bucketLabels };
   }, [items, timeRange, nowMs]);
 
   if (items.length === 0) {
@@ -69,30 +125,47 @@ export const ActivitySummaryStrip: React.FC<ActivitySummaryStripProps> = ({
   }
 
   const peakCount = Math.max(...stats.buckets);
+  const interactive = Boolean(onSelectTier);
+
+  const handleTierClick = (tier: Exclude<MagnitudeTierFilter, null>) => {
+    if (!onSelectTier) return;
+    onSelectTier(activeTier === tier ? null : tier);
+  };
 
   return (
     <section className="activity-summary-strip" aria-label="Sismik Dağılım Özeti">
       <div className="activity-tier-row" role="group" aria-label="Büyüklük Dağılımı">
-        <span className="activity-tier-pill tier-green">
-          <span className="tier-dot" aria-hidden="true" />
-          <span className="tier-label">&lt;3.0</span>
-          <strong className="tabular-nums">{stats.tiers.green}</strong>
-        </span>
-        <span className="activity-tier-pill tier-yellow">
-          <span className="tier-dot" aria-hidden="true" />
-          <span className="tier-label">3.0–4.4</span>
-          <strong className="tabular-nums">{stats.tiers.yellow}</strong>
-        </span>
-        <span className="activity-tier-pill tier-orange">
-          <span className="tier-dot" aria-hidden="true" />
-          <span className="tier-label">4.5–5.9</span>
-          <strong className="tabular-nums">{stats.tiers.orange}</strong>
-        </span>
-        <span className="activity-tier-pill tier-red">
-          <span className="tier-dot" aria-hidden="true" />
-          <span className="tier-label">≥6.0</span>
-          <strong className="tabular-nums">{stats.tiers.red}</strong>
-        </span>
+        {TIER_DEFS.map((def) => {
+          const count = stats.tiers[def.id];
+          const isActive = activeTier === def.id;
+          if (interactive) {
+            return (
+              <button
+                key={def.id}
+                type="button"
+                className={`activity-tier-pill activity-tier-btn ${def.className} ${isActive ? 'active' : ''}`}
+                aria-pressed={isActive}
+                aria-label={`${def.ariaLabel}: ${count} olay${isActive ? ' (aktif filtre, kaldırmak için tıklayın)' : ' — filtrelemek için tıklayın'}`}
+                title={isActive ? 'Büyüklük bandı filtresini kaldır' : `${def.label} bandını filtrele (${count} olay)`}
+                disabled={count === 0 && !isActive}
+                onClick={() => handleTierClick(def.id)}
+              >
+                <span className="tier-dot" aria-hidden="true" />
+                <span className="tier-label">{def.label}</span>
+                <strong className="tabular-nums">{count}</strong>
+              </button>
+            );
+          }
+
+          return (
+            <span key={def.id} className={`activity-tier-pill ${def.className}`}>
+              <span className="tier-dot" aria-hidden="true" />
+              <span className="tier-label">{def.label}</span>
+              <strong className="tabular-nums">{count}</strong>
+            </span>
+          );
+        })}
+
         {stats.tiers.gray > 0 && (
           <span className="activity-tier-pill tier-gray">
             <span className="tier-dot" aria-hidden="true" />
@@ -102,25 +175,27 @@ export const ActivitySummaryStrip: React.FC<ActivitySummaryStripProps> = ({
         )}
       </div>
 
-      <div className="activity-spark-row">
-        <span className="activity-spark-caption">{RANGE_LABELS[timeRange]} yoğunluk</span>
-        <div
-          className="activity-sparkbars"
-          role="img"
-          aria-label={`${RANGE_LABELS[timeRange]} zaman içi sismik yoğunluk grafiği, en yoğun dilimde ${peakCount} olay`}
-        >
-          {stats.buckets.map((count, idx) => {
-            const pct = count === 0 ? 8 : Math.max(18, Math.round((count / stats.maxBucket) * 100));
-            return (
-              <span
-                key={idx}
-                className={`sparkbar-col ${count === 0 ? 'empty' : ''}`}
-                style={{ height: `${pct}%` }}
-                title={`${count} olay`}
-              />
-            );
-          })}
-        </div>
+      <div
+        className="activity-sparkbars"
+        role="img"
+        title={`${RANGE_LABELS[timeRange]} yoğunluk — zirve ${peakCount} olay`}
+        aria-label={`${RANGE_LABELS[timeRange]} zaman içi sismik yoğunluk grafiği, en yoğun dilimde ${peakCount} olay`}
+      >
+        {stats.buckets.map((count, idx) => {
+          const pct = count === 0 ? 12 : Math.max(22, Math.round((count / stats.maxBucket) * 100));
+          const rangeText = stats.bucketLabels[idx];
+          const tooltipText = `${rangeText} · ${count} olay`;
+          return (
+            <span
+              key={idx}
+              className={`sparkbar-col ${count === 0 ? 'empty' : ''}`}
+              style={{ height: `${pct}%` }}
+              title={tooltipText}
+              data-tooltip={tooltipText}
+              aria-label={tooltipText}
+            />
+          );
+        })}
       </div>
     </section>
   );

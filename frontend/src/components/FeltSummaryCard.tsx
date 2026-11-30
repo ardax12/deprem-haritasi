@@ -82,7 +82,7 @@ export const FeltSummaryCard: React.FC<FeltSummaryCardProps> = ({ item, onWizard
 
         {summary?.alreadyReportedByClient ? (
           <span className="felt-reported-badge">✓ Bildiriminiz Alındı</span>
-        ) : (
+        ) : summary && summary.totalReports > 0 ? (
           <button
             type="button"
             className="felt-btn-report-cta"
@@ -93,7 +93,7 @@ export const FeltSummaryCard: React.FC<FeltSummaryCardProps> = ({ item, onWizard
             </svg>
             <span>Hissettiniz mi?</span>
           </button>
-        )}
+        ) : null}
       </div>
 
       {loading ? (

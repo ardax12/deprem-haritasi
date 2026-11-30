@@ -126,21 +126,25 @@ describe('Header', () => {
     expect(screen.queryByRole('dialog', { name: 'Kaynak Sağlık Durumu' })).not.toBeInTheDocument();
   });
 
-  it('collapses official AFAD & Kandilli disclaimer to a compact persistent line instead of hiding permanently', async () => {
+  it('collapses official AFAD & Kandilli disclaimer banner to a restorable header trigger', async () => {
     const user = userEvent.setup();
     render(<Header totalCount={10} loading={false} onRefresh={vi.fn()} />);
 
     const region = screen.getByRole('region', { name: 'Resmi Bilgilendirme Notu' });
     expect(region).toBeInTheDocument();
+    expect(region).toHaveTextContent(/Bağımsız açık veri izleme aracıdır; resmi acil durum veya erken uyarı sistemi değildir/i);
     expect(screen.getByRole('link', { name: 'AFAD' })).toHaveAttribute('href', 'https://deprem.afad.gov.tr');
+    expect(screen.getByRole('link', { name: 'Kandilli' })).toHaveAttribute('href', 'http://www.koeri.boun.edu.tr/scripts/lst0.asp');
 
-    await user.click(screen.getByRole('button', { name: 'Bilgilendirme notunu küçült' }));
+    const collapseBtn = screen.getByRole('button', { name: 'Bilgilendirme notunu küçült' });
+    expect(collapseBtn).toHaveTextContent('Küçült');
+    await user.click(collapseBtn);
 
-    expect(screen.getByRole('region', { name: 'Resmi Bilgilendirme Notu' })).toBeInTheDocument();
-    expect(screen.getByText(/resmi acil durum veya erken uyarı sistemi değildir/i)).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Resmi Bilgilendirme Notu' })).not.toBeInTheDocument();
     expect(localStorage.getItem('deprem_disclaimer_compact')).toBe('true');
 
     await user.click(screen.getByRole('button', { name: 'Bilgilendirme notunu genişlet' }));
+    expect(screen.getByRole('region', { name: 'Resmi Bilgilendirme Notu' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'AFAD' })).toBeInTheDocument();
     expect(localStorage.getItem('deprem_disclaimer_compact')).toBe('false');
   });
@@ -162,5 +166,17 @@ describe('Header', () => {
     rerender(<Header itemsCount={200} totalCount={450} loading={true} onRefresh={onRefresh} />);
     expect(screen.getByRole('button', { name: 'Verileri Şimdi Yenile' })).toBeDisabled();
     expect(screen.getByText('Yenileniyor...')).toBeInTheDocument();
+  });
+
+  it('defaults disclaimer to compact mode on narrow mobile viewports when no preference is stored', () => {
+    const originalWidth = window.innerWidth;
+    Object.defineProperty(window, 'innerWidth', { writable: true, configurable: true, value: 390 });
+    try {
+      render(<Header totalCount={10} loading={false} onRefresh={vi.fn()} />);
+      expect(screen.queryByRole('region', { name: 'Resmi Bilgilendirme Notu' })).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Bilgilendirme notunu genişlet' })).toBeInTheDocument();
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { writable: true, configurable: true, value: originalWidth });
+    }
   });
 });

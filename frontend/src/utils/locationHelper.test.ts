@@ -109,4 +109,26 @@ describe('locationHelper — parseItemLocation', () => {
     expect(denizli.isOffshore).toBe(false);
     expect(denizli.displayTitle).toBe('Pamukkale (Denizli)');
   });
+
+  it('normalizes ALL-CAPS Kandilli place strings to clean title case while preserving mixed-case AFAD titles', () => {
+    const kandilliIzmir = parseItemLocation(
+      makeItem({ source: 'KOERI', place: 'KALEMKOY-KINIK (IZMIR)' })
+    );
+    expect(kandilliIzmir.displayTitle).toBe('Kalemkoy-Kinik (İzmir)');
+
+    const kandilliAdana = parseItemLocation(
+      makeItem({ source: 'KOERI', place: 'AKDAM-KOZAN (ADANA)' })
+    );
+    expect(kandilliAdana.displayTitle).toBe('Akdam-Kozan (Adana)');
+
+    const kandilliSea = parseItemLocation(
+      makeItem({ source: 'KOERI', place: 'EGE DENIZI' })
+    );
+    expect(kandilliSea.displayTitle).toBe('Ege Denizi (Açık Deniz)');
+
+    const afadMixed = parseItemLocation(
+      makeItem({ source: 'AFAD', place: 'Kırkağaç (Manisa)' })
+    );
+    expect(afadMixed.displayTitle).toBe('Kırkağaç (Manisa)');
+  });
 });

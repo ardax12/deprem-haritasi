@@ -118,4 +118,25 @@ describe('App routing & deep-linking', () => {
       await screen.findByText('Paylaşılan deprem kaydı bulunamadı veya arşiv süresi dolmuş olabilir.')
     ).toBeInTheDocument();
   });
+
+  it('hydrates active filters from URL query parameters on mount', async () => {
+    window.history.replaceState({}, '', '/?range=7d&minMag=3.5&source=AFAD&sort=magnitude:desc&q=Kozan');
+
+    render(<App />);
+
+    await waitFor(() => {
+      expect(api.fetchEarthquakes).toHaveBeenCalledWith(
+        expect.objectContaining({
+          timeRange: '7d',
+          minMagnitude: 3.5,
+          source: 'AFAD',
+          sortBy: 'magnitude:desc',
+          place: 'Kozan'
+        }),
+        0,
+        expect.any(Object),
+        expect.any(AbortSignal)
+      );
+    });
+  });
 });

@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef, lazy, Suspense } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef, lazy, Suspense } from 'react';
 import { Header } from './components/Header';
 import { FilterBar, type LocationStatus } from './components/FilterBar';
 import { EarthquakeList } from './components/EarthquakeList';
@@ -7,6 +7,13 @@ import { AiSummarySnippet } from './components/AiSummarySnippet';
 import { findProvinceBySlug, findProvinceByName, type ProvinceData } from './data/provinces';
 import { useSeo } from './hooks/useSeo';
 import type { Coordinates } from './utils/geoHelper';
+import {
+  filterByMagnitudeTier,
+  groupMatchedEarthquakes,
+  type DisplayEarthquakeItem,
+  type EventViewMode,
+  type MagnitudeTierFilter
+} from './utils/eventGrouping';
 import type { EarthquakeItem, FilterParams, Freshness, PageInfo, EarthquakeDetail } from './types/earthquake';
 import { fetchEarthquakes, fetchEarthquakeDetail, computeTimeWindow, type TimeWindow } from './services/api';
 import './App.css';
@@ -34,6 +41,9 @@ const defaultFilters: FilterParams = {
 };
 
 const VISIBILITY_REFRESH_COOLDOWN_MS = 30_000;
+const VALID_TIME_RANGES = new Set<FilterParams['timeRange']>(['24h', '3d', '7d', '30d']);
+const VALID_SOURCES = new Set<NonNullable<FilterParams['source']>>(['ALL', 'AFAD', 'KOERI']);
+const VALID_TIERS = new Set<Exclude<MagnitudeTierFilter, null>>(['green', 'yellow', 'orange', 'red']);
 
 const getInitialProvince = (): ProvinceData | null => {
   if (typeof window === 'undefined') return null;
@@ -59,6 +69,54 @@ const getInitialEventId = (): string | null => {
   return params.get('event');
 };
 
+const parseInitialFilters = (initProv: ProvinceData | null): FilterParams => {
+  if (typeof window === 'undefined') {
+    return initProv ? { ...defaultFilters, place: initProv.name } : defaultFilters;
+  }
+  const params = new URLSearchParams(window.location.search);
+  const rawRange = params.get('range') as FilterParams['timeRange'] | null;
+  const timeRange: FilterParams['timeRange'] = rawRange && VALID_TIME_RANGES.has(rawRange) ? rawRange : '24h';
+
+  const rawMinMag = params.get('minMag');
+  let minMagnitude: number | null = null;
+  if (rawMinMag !== null && rawMinMag.trim() !== '') {
+    const parsed = Number.parseFloat(rawMinMag);
+    if (!Number.isNaN(parsed) && parsed >= 0 && parsed <= 10) {
+      minMagnitude = parsed;
+    }
+  }
+
+  const rawSource = params.get('source')?.toUpperCase() as FilterParams['source'] | undefined;
+  const source: FilterParams['source'] = rawSource && VALID_SOURCES.has(rawSource) && rawSource !== 'ALL'
+    ? rawSource
+    : undefined;
+
+  const rawSort = params.get('sort');
+  const sortBy: FilterParams['sortBy'] = rawSort === 'magnitude:desc' ? 'magnitude:desc' : 'occurredAt:desc';
+
+  const rawPlace = params.get('q')?.trim() || '';
+  const place = initProv ? initProv.name : rawPlace;
+
+  return {
+    timeRange,
+    minMagnitude,
+    ...(source ? { source } : {}),
+    place,
+    sortBy
+  };
+};
+
+const getInitialViewMode = (): EventViewMode => {
+  if (typeof window === 'undefined') return 'unified';
+  return new URLSearchParams(window.location.search).get('view') === 'all' ? 'all' : 'unified';
+};
+
+const getInitialTier = (): MagnitudeTierFilter => {
+  if (typeof window === 'undefined') return null;
+  const rawTier = new URLSearchParams(window.location.search).get('tier') as Exclude<MagnitudeTierFilter, null> | null;
+  return rawTier && VALID_TIERS.has(rawTier) ? rawTier : null;
+};
+
 const getFilterCacheKey = (f: FilterParams): string =>
   JSON.stringify({
     t: f.timeRange,
@@ -70,10 +128,9 @@ const getFilterCacheKey = (f: FilterParams): string =>
 
 export function App() {
   const [activeProvince, setActiveProvince] = useState<ProvinceData | null>(getInitialProvince);
-  const [filters, setFilters] = useState<FilterParams>(() => {
-    const initProv = getInitialProvince();
-    return initProv ? { ...defaultFilters, place: initProv.name } : defaultFilters;
-  });
+  const [filters, setFilters] = useState<FilterParams>(() => parseInitialFilters(getInitialProvince()));
+  const [viewMode, setViewMode] = useState<EventViewMode>(getInitialViewMode);
+  const [activeTier, setActiveTier] = useState<MagnitudeTierFilter>(getInitialTier);
   const [items, setItems] = useState<EarthquakeItem[]>([]);
   const [pageInfo, setPageInfo] = useState<PageInfo | null>(null);
   const [freshness, setFreshness] = useState<Freshness | undefined>(undefined);
@@ -354,13 +411,13 @@ export function App() {
   // Fetch first page whenever filters change
   useEffect(() => executeFetch(filters), [executeFetch, filters]);
 
-  // Periodic 5-minute auto-refresh (only when tab is visible and online, with cooldown)
+  // Periodic 2-minute auto-refresh (only when tab is visible and online, with cooldown)
   useEffect(() => {
     const interval = setInterval(() => {
       if (document.visibilityState === 'visible' && isOnlineRef.current) {
         refreshData();
       }
-    }, 5 * 60 * 1000);
+    }, 2 * 60 * 1000);
 
     const handleVisibilityChange = () => {
       if (
@@ -448,6 +505,9 @@ export function App() {
         }
       }
     }
+    if (updated.minMagnitude !== undefined) {
+      setActiveTier(null);
+    }
     setFilters((prev) => ({ ...prev, ...updated }));
   }, []);
 
@@ -455,11 +515,68 @@ export function App() {
     deepLinkedItemRef.current = null;
     setSelectedItem(null);
     setFilters(defaultFilters);
+    setActiveTier(null);
     setActiveProvince(null);
     if (typeof window !== 'undefined' && window.location.pathname.startsWith('/son-depremler')) {
       window.history.pushState({}, '', '/');
     }
   }, []);
+
+  // Sync non-default filters, view mode, and tier selection to URL query params for bookmarking/sharing
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const url = new URL(window.location.href);
+    if (url.pathname.startsWith('/deprem/')) return;
+
+    if (filters.timeRange !== '24h') {
+      url.searchParams.set('range', filters.timeRange);
+    } else {
+      url.searchParams.delete('range');
+    }
+
+    if (filters.minMagnitude !== null && filters.minMagnitude !== undefined) {
+      url.searchParams.set('minMag', filters.minMagnitude.toFixed(1));
+    } else {
+      url.searchParams.delete('minMag');
+    }
+
+    if (filters.source && filters.source !== 'ALL') {
+      url.searchParams.set('source', filters.source);
+    } else {
+      url.searchParams.delete('source');
+    }
+
+    const trimmedPlace = filters.place.trim();
+    if (trimmedPlace && !activeProvince) {
+      url.searchParams.set('q', trimmedPlace);
+    } else {
+      url.searchParams.delete('q');
+    }
+
+    if (filters.sortBy !== 'occurredAt:desc') {
+      url.searchParams.set('sort', filters.sortBy);
+    } else {
+      url.searchParams.delete('sort');
+    }
+
+    if (activeTier) {
+      url.searchParams.set('tier', activeTier);
+    } else {
+      url.searchParams.delete('tier');
+    }
+
+    if (viewMode === 'all') {
+      url.searchParams.set('view', 'all');
+    } else {
+      url.searchParams.delete('view');
+    }
+
+    const nextHref = `${url.pathname}${url.search}${url.hash}`;
+    const currentHref = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+    if (nextHref !== currentHref) {
+      window.history.replaceState(window.history.state, '', nextHref);
+    }
+  }, [filters, activeProvince, activeTier, viewMode]);
 
   const handleSelectItem = useCallback((item: EarthquakeItem) => {
     setSelectedItem(item);
@@ -544,8 +661,43 @@ export function App() {
     }
   }, [activeTab]);
 
-  const totalCount = pageInfo ? pageInfo.totalElements : items.length;
+  const rawTotalCount = pageInfo ? pageInfo.totalElements : items.length;
   const hasMore = pageInfo ? items.length < pageInfo.totalElements : false;
+  const isAllSources = !filters.source || filters.source === 'ALL';
+  const isUnifiedActive = isAllSources && viewMode === 'unified';
+
+  const groupedEntries = useMemo<DisplayEarthquakeItem[]>(
+    () => (isUnifiedActive ? groupMatchedEarthquakes(items) : items.map((primary) => ({ primary }))),
+    [isUnifiedActive, items]
+  );
+
+  const summaryItems = useMemo(
+    () => groupedEntries.map((entry) => entry.primary),
+    [groupedEntries]
+  );
+
+  const visibleEntries = useMemo(
+    () => filterByMagnitudeTier(groupedEntries, activeTier),
+    [groupedEntries, activeTier]
+  );
+
+  const visibleItems = useMemo(
+    () => visibleEntries.map((entry) => entry.primary),
+    [visibleEntries]
+  );
+
+  const mergedCount = items.length - groupedEntries.length;
+  const displayTotalCount = activeTier
+    ? visibleEntries.length
+    : isUnifiedActive
+      ? groupedEntries.length
+      : rawTotalCount;
+  const countTitle = isUnifiedActive && mergedCount > 0
+    ? `${groupedEntries.length} birleştirilmiş olay (${items.length} AFAD/Kandilli kaynak raporu)`
+    : 'Listelenen deprem kaydı sayısı';
+  const mobileTabCountText = displayTotalCount > visibleEntries.length
+    ? `${visibleEntries.length}/${displayTotalCount}`
+    : `${visibleEntries.length}`;
 
   useSeo({
     provinceName: activeProvince?.name,
@@ -564,8 +716,9 @@ export function App() {
 
       <Header
         freshness={freshness}
-        itemsCount={items.length}
-        totalCount={totalCount}
+        itemsCount={visibleEntries.length}
+        totalCount={displayTotalCount}
+        countTitle={countTitle}
         loading={loading}
         onRefresh={refreshData}
         onOpenInfo={handleOpenInfo}
@@ -586,8 +739,8 @@ export function App() {
         filters={filters}
         onChange={handleFilterChange}
         onReset={handleFilterReset}
-        itemsCount={items.length}
-        totalCount={totalCount}
+        itemsCount={visibleEntries.length}
+        totalCount={displayTotalCount}
         placeInputRef={placeInputRef}
         locationStatus={locationStatus}
         onToggleLocation={handleToggleLocation}
@@ -623,7 +776,8 @@ export function App() {
           onClick={() => setActiveTab('map')}
           onKeyDown={handleMobileTabKeyDown}
         >
-          <IconMap size={16} /> Harita
+          <IconMap size={16} />
+          <span>Harita</span>
         </button>
         <button
           ref={listTabRef}
@@ -637,7 +791,8 @@ export function App() {
           onClick={() => setActiveTab('list')}
           onKeyDown={handleMobileTabKeyDown}
         >
-          <IconList size={16} /> Olay Listesi (<span className="tabular-nums">{totalCount > items.length ? `${items.length} / ${totalCount}` : items.length}</span>)
+          <IconList size={16} />
+          <span>Olay Listesi <span className="tabular-nums">({mobileTabCountText})</span></span>
         </button>
       </div>
 
@@ -665,7 +820,7 @@ export function App() {
             </div>
           }>
             <EarthquakeMap
-              items={items}
+              items={visibleItems}
               selectedItem={selectedItem}
               activeProvince={activeProvince}
               isVisible={activeTab === 'map'}
@@ -682,21 +837,26 @@ export function App() {
           tabIndex={-1}
           className={`list-panel ${activeTab === 'list' ? 'active-mobile' : ''}`}
         >
-          <AiSummarySnippet
-            items={items}
-            totalCount={totalCount}
-            provinceName={activeProvince?.name}
-            timeRange={filters.timeRange}
-            minMagnitude={filters.minMagnitude}
-          />
+          {activeProvince && (
+            <AiSummarySnippet
+              items={summaryItems}
+              totalCount={displayTotalCount}
+              provinceName={activeProvince.name}
+              timeRange={filters.timeRange}
+              minMagnitude={filters.minMagnitude}
+            />
+          )}
           <EarthquakeList
-            items={items}
+            items={visibleItems}
+            displayItems={visibleEntries}
+            summaryItems={summaryItems}
             selectedItem={selectedItem}
             onSelect={handleSelectItem}
             onOpenDetail={handleOpenDetail}
             loading={loading}
             timeRange={filters.timeRange}
-            totalCount={totalCount}
+            totalCount={displayTotalCount}
+            countTitle={countTitle}
             hasMore={hasMore}
             loadingMore={loadingMore}
             onLoadMore={handleLoadMore}
@@ -704,6 +864,11 @@ export function App() {
             onRetry={refreshData}
             userLocation={userLocation}
             nowMs={nowMs}
+            viewMode={viewMode}
+            onViewModeChange={setViewMode}
+            showViewModeToggle={isAllSources}
+            activeTier={activeTier}
+            onSelectTier={setActiveTier}
           />
         </div>
       </main>
