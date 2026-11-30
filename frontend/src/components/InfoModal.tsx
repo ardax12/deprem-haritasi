@@ -324,7 +324,7 @@ export const InfoModal: React.FC<InfoModalProps> = ({ isOpen, onClose }) => {
               AFAD Deprem Dairesi ↗
             </a>
             <a
-              href="https://www.koeri.boun.edu.tr/scripts/lst0.asp"
+              href="http://www.koeri.boun.edu.tr/scripts/lst0.asp"
               target="_blank"
               rel="noopener noreferrer"
               className="external-link"

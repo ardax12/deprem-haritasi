@@ -169,7 +169,7 @@ public class SeoController {
         sb.append("- Batı Anadolu Açılma Rejimi: Ege kıyıları, Gediz, Büyük ve Küçük Menderes graben sistemlerini kapsayan normal fay ağırlıklı sismik bölgedir.\n\n");
         sb.append("## 3. Kurumsal Veri Kaynakları & E-E-A-T Şeffaflığı\n");
         sb.append("- T.C. İçişleri Bakanlığı Afet ve Acil Durum Yönetimi Başkanlığı (AFAD) Deprem Dairesi: https://deprem.afad.gov.tr\n");
-        sb.append("- Boğaziçi Üniversitesi Kandilli Rasathanesi ve Deprem Araştırma Enstitüsü Bölgesel Deprem-Tsunami İzleme ve Değerlendirme Merkezi (KOERI-BDTİM): https://www.koeri.boun.edu.tr\n");
+        sb.append("- Boğaziçi Üniversitesi Kandilli Rasathanesi ve Deprem Araştırma Enstitüsü Bölgesel Deprem-Tsunami İzleme ve Değerlendirme Merkezi (KOERI-BDTİM): http://www.koeri.boun.edu.tr\n");
         sb.append("- Bu platform bağımsız bir kamu bilgilendirme aracıdır. Resmi acil durum yönlendirmeleri için AFAD'ın duyuruları esastır.\n\n");
         sb.append("## 4. Tüm Şehir Sayfaları Listesi\n");
         for (String slug : TURKISH_PROVINCE_SLUGS) {

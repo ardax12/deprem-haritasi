@@ -76,7 +76,7 @@ npm run build
 
 ### 1. Oracle Cloud Always Free (Ampere A1 ARM64) + Cloudflare Free (Önerilen)
 
-Uygulama `linux/arm64` ve `linux/amd64` uyumlu çok aşamalı [`Dockerfile`](Dockerfile), PostgreSQL 16 + Spring Boot + Nginx `proxy_cache` içeren [`docker-compose.prod.yml`](docker-compose.prod.yml) ve [`nginx/conf.d/default.conf`](nginx/conf.d/default.conf) yapılandırmasıyla sıfır maliyetli 7/24 üretim çalışması için hazırdır.
+Uygulama `linux/arm64` ve `linux/amd64` uyumlu çok aşamalı [`Dockerfile`](Dockerfile), PostgreSQL 16 + Spring Boot + Nginx `proxy_cache` içeren [`docker-compose.prod.yml`](docker-compose.prod.yml) ve [`nginx/conf.d/deprem.conf`](nginx/conf.d/deprem.conf) / [`nginx/conf.d/deprem-ssl.conf.example`](nginx/conf.d/deprem-ssl.conf.example) yapılandırmasıyla sıfır maliyetli 7/24 üretim çalışması için hazırdır.
 
 1. **OCI Always Free VM Kurulumu:**
    - Ubuntu 24.04 LTS üzerinde Ampere A1 (`VM.Standard.A1.Flex`, örn. 2–4 OCPU, 12–24 GB RAM) ve 200 GB blok disk oluşturun.
@@ -85,13 +85,13 @@ Uygulama `linux/arm64` ve `linux/amd64` uyumlu çok aşamalı [`Dockerfile`](Doc
 2. **Ortam Değişkenleri:**
    - `.env.example` dosyasını `.env` olarak kopyalayın ve güçlü değerler girin:
      - `POSTGRES_PASSWORD`
-     - `APP_SECURITY_SALT` (en az 32 rastgele karakter)
-     - `APP_ADMIN_API_KEY` (arşiv dışa aktarma/doğrulama uç noktaları için)
-     - `APP_BASE_URL` (örn. `https://deprem.alanadiniz.com`)
-     - `APP_SECURITY_TRUST_X_REAL_IP=true` (yalnızca Nginx + Cloudflare arkasında!)
+     - `APP_SECURITY_SALT` (en az 32 rastgele karakter, örn. `openssl rand -hex 32`)
+     - `APP_ADMIN_API_KEY` (arşiv dışa aktarma/doğrulama/backfill uç noktaları için)
+     - `APP_SITE_BASE_URL` ve `CORS_ALLOWED_ORIGINS` (örn. `https://deprem.alanadiniz.com`)
+     - `APP_SECURITY_TRUST_X_REAL_IP=true` (yalnızca Compose Nginx + Cloudflare arkasında!)
 3. **Cloudflare Origin CA & SSL (Full Strict):**
    - Cloudflare panelinde domain DNS kaydını Proxy (turuncu bulut) ile OCI VM IP'sine yönlendirin ve SSL/TLS modunu **Full (strict)** yapın.
-   - Cloudflare Origin CA sertifikasını `nginx/certs/origin.pem` ve `nginx/certs/origin.key` olarak yerleştirin (asla Git'e eklemeyin).
+   - Cloudflare Origin CA sertifikasını `nginx/ssl/live/fullchain.pem` ve `nginx/ssl/live/privkey.pem` olarak yerleştirin (asla Git'e eklemeyin), `nginx/conf.d/deprem-ssl.conf.example` dosyasını `deprem-ssl.conf` olarak kopyalayın ve `nginx/conf.d/deprem.conf` içinde HTTP -> HTTPS `301` yönlendirmesini etkinleştirin.
 4. **Başlatma:**
    ```bash
    docker compose -f docker-compose.prod.yml up -d --build
@@ -110,7 +110,7 @@ Docker dağıtımı için [`render.yaml`](render.yaml) şablonu repoda korunmakt
 ## Veri Kaynakları ve Atıflar
 
 - **AFAD:** T.C. İçişleri Bakanlığı Afet ve Acil Durum Yönetimi Başkanlığı Deprem Dairesi Başkanlığı ([deprem.afad.gov.tr](https://deprem.afad.gov.tr))
-- **KOERI:** Boğaziçi Üniversitesi Kandilli Rasathanesi ve Deprem Araştırma Enstitüsü — BDTİM ([koeri.boun.edu.tr](https://www.koeri.boun.edu.tr/scripts/lst0.asp))
+- **KOERI:** Boğaziçi Üniversitesi Kandilli Rasathanesi ve Deprem Araştırma Enstitüsü — BDTİM ([koeri.boun.edu.tr](http://www.koeri.boun.edu.tr/scripts/lst0.asp))
 - **MTA:** Maden Tetkik ve Arama Genel Müdürlüğü — Türkiye Diri Fay Haritası verileri
 - **Harita Altlığı:** OpenStreetMap katkıcıları & OpenFreeMap vektör altlıkları
 
