@@ -12,7 +12,7 @@ concurrency:
 
 jobs:
   backend-test:
-    name: Backend Build & Tests
+    name: Backend Build & Tests (H2)
     runs-on: ubuntu-latest
 
     steps:
@@ -31,8 +31,48 @@ jobs:
       - name: Run Backend Tests and Build
         run: ./gradlew test build -x bootJar
 
+  backend-postgres-test:
+    name: Backend Tests (PostgreSQL 16 + tr_TR)
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: deprem_test
+          POSTGRES_USER: deprem
+          POSTGRES_PASSWORD: deprem_test_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U deprem -d deprem_test"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+          cache: gradle
+
+      - name: Make Gradle wrapper executable
+        run: chmod +x gradlew
+
+      - name: Run Backend Tests Against PostgreSQL 16 (Turkish Locale)
+        env:
+          SPRING_DATASOURCE_URL: jdbc:postgresql://localhost:5432/deprem_test
+          SPRING_DATASOURCE_USERNAME: deprem
+          SPRING_DATASOURCE_PASSWORD: deprem_test_password
+          SPRING_DATASOURCE_DRIVER_CLASS_NAME: org.postgresql.Driver
+        run: ./gradlew test --rerun-tasks -Duser.language=tr -Duser.country=TR
+
   frontend-build:
-    name: Frontend Build & Lint
+    name: Frontend Test, Lint & Build
     runs-on: ubuntu-latest
 
     steps:
@@ -55,6 +95,10 @@ jobs:
             echo "ERROR: Corrupted '?' character detected in frontend/src/assets/turkey-faults.json"
             exit 1
           fi
+
+      - name: Run Frontend Tests
+        working-directory: frontend
+        run: npm test
 
       - name: Lint Frontend
         working-directory: frontend

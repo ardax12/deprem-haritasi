@@ -237,4 +237,89 @@ class EventMatchingServiceTest {
         assertEquals(1, groupRepository.count(), "Only 1 unified EventGroup should remain");
         assertEquals(2, memberRepository.count(), "Unified EventGroup must have exactly 2 members");
     }
+
+    @Test
+    void testAmbiguousCandidatesWithinScoreMarginRequireReview() {
+        // Two almost identical AFAD events 1 second apart at the exact same epicenter
+        AfadRawEventDto afad1 = new AfadRawEventDto();
+        afad1.setEventId("afad-ambig-1");
+        afad1.setDate("2026-10-14T11:39:44");
+        afad1.setLatitude("37.1270");
+        afad1.setLongitude("35.0500");
+        afad1.setDepth("10.0");
+        afad1.setMagnitude("3.2");
+        afad1.setType("ML");
+        afad1.setLocation("Cukurova (Adana)");
+
+        AfadRawEventDto afad2 = new AfadRawEventDto();
+        afad2.setEventId("afad-ambig-2");
+        afad2.setDate("2026-10-14T11:39:46");
+        afad2.setLatitude("37.1270");
+        afad2.setLongitude("35.0500");
+        afad2.setDepth("10.0");
+        afad2.setMagnitude("3.2");
+        afad2.setType("ML");
+        afad2.setLocation("Cukurova (Adana)");
+
+        // KOERI event equidistant between both AFAD candidates (1s away from each)
+        KoeriRawEventDto koeri = new KoeriRawEventDto(
+                "2026.10.14", "14:39:45", "37.1270", "35.0500", "10.0",
+                null, "3.2", null, "CUKUROVA (ADANA)", "İlksel", "line"
+        );
+
+        ingestionService.ingestAfadEvents(List.of(afad1, afad2));
+        ingestionService.ingestKoeriEvents(List.of(koeri));
+
+        assertEquals(0, matchRepository.findByStatus("AUTO_MATCHED").size(),
+                "Ambiguous candidates within scoreMargin must not auto-match");
+        assertEquals(2, matchRepository.findByStatus("REVIEW_REQUIRED").size(),
+                "Both tied candidates should be flagged REVIEW_REQUIRED");
+        assertEquals(0, groupRepository.count(), "No EventGroup should be created for ambiguous matches");
+    }
+
+    @Test
+    void testEventGroupMetadataRefreshesAndTruncatesLongTitleOnRevision() {
+        AfadRawEventDto afad = new AfadRawEventDto();
+        afad.setEventId("afad-meta-1");
+        afad.setDate("2026-10-14T11:39:45");
+        afad.setLatitude("37.1270");
+        afad.setLongitude("35.0500");
+        afad.setDepth("10.0");
+        afad.setMagnitude("3.1");
+        afad.setType("ML");
+        afad.setLocation("Cukurova (Adana)");
+
+        KoeriRawEventDto koeri = new KoeriRawEventDto(
+                "2026.10.14", "14:39:45", "37.1270", "35.0500", "10.0",
+                null, "3.1", null, "CUKUROVA (ADANA)", "İlksel", "line"
+        );
+
+        ingestionService.ingestAfadEvents(List.of(afad));
+        ingestionService.ingestKoeriEvents(List.of(koeri));
+
+        EventGroup initialGroup = groupRepository.findAll().get(0);
+        assertEquals(3.1, initialGroup.getPreferredMagnitudeValue());
+
+        // AFAD revises magnitude to 3.4 with a >256-char location string
+        String longPlace = "Cukurova-" + "A".repeat(300) + " (Adana)";
+        AfadRawEventDto afadRevised = new AfadRawEventDto();
+        afadRevised.setEventId("afad-meta-1");
+        afadRevised.setDate("2026-10-14T11:39:45");
+        afadRevised.setLatitude("37.1270");
+        afadRevised.setLongitude("35.0500");
+        afadRevised.setDepth("11.0");
+        afadRevised.setMagnitude("3.4");
+        afadRevised.setType("ML");
+        afadRevised.setLocation(longPlace);
+
+        ingestionService.ingestAfadEvents(List.of(afadRevised));
+
+        assertEquals(1, groupRepository.count());
+        EventGroup updatedGroup = groupRepository.findAll().get(0);
+        assertEquals(3.4, updatedGroup.getPreferredMagnitudeValue(),
+                "EventGroup preferredMagnitudeValue must refresh when primary AFAD revision updates");
+        assertNotNull(updatedGroup.getTitle());
+        assertTrue(updatedGroup.getTitle().length() <= 256,
+                "EventGroup title must be truncated safely to <= 256 chars");
+    }
 }
