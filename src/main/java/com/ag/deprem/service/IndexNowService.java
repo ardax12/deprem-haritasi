@@ -19,7 +19,7 @@ public class IndexNowService {
     private static final Logger log = LoggerFactory.getLogger(IndexNowService.class);
     private static final String INDEXNOW_API_ENDPOINT = "https://api.indexnow.org/indexnow";
 
-    @Value("${app.site.base-url:https://depremizleme.com}")
+    @Value("${app.site.base-url:https://depremharitasi.net}")
     private String baseUrl;
 
     @Value("${app.seo.indexnow.enabled:true}")
@@ -42,7 +42,7 @@ public class IndexNowService {
 
     static String resolveBaseUrl(String baseUrl) {
         String effectiveBase = baseUrl == null || baseUrl.isBlank()
-                ? "https://depremizleme.com"
+                ? "https://depremharitasi.net"
                 : baseUrl.trim();
         return effectiveBase.replaceAll("/+$", "");
     }
@@ -71,7 +71,7 @@ public class IndexNowService {
                 String cleanBase = resolveBaseUrl(baseUrl);
                 String host = URI.create(cleanBase).getHost();
                 if (host == null || host.isBlank()) {
-                    host = "depremizleme.com";
+                    host = "depremharitasi.net";
                 }
 
                 List<String> fullUrls = relativeOrAbsoluteUrls.stream()

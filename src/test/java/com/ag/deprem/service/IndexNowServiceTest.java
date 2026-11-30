@@ -8,9 +8,9 @@ class IndexNowServiceTest {
 
     @Test
     void defaultsToPublicSiteWhenBaseUrlIsBlank() {
-        assertEquals("https://depremizleme.com", IndexNowService.resolveBaseUrl(""));
-        assertEquals("https://depremizleme.com", IndexNowService.resolveBaseUrl("  "));
-        assertEquals("https://depremizleme.com", IndexNowService.resolveBaseUrl(null));
+        assertEquals("https://depremharitasi.net", IndexNowService.resolveBaseUrl(""));
+        assertEquals("https://depremharitasi.net", IndexNowService.resolveBaseUrl("  "));
+        assertEquals("https://depremharitasi.net", IndexNowService.resolveBaseUrl(null));
     }
 
     @Test
