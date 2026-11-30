@@ -31,6 +31,7 @@ body,
 body {
   background-color: #090d16;
   color: #f8fafc;
+  -webkit-tap-highlight-color: transparent;
 }
 
 /* Accessible text selection */

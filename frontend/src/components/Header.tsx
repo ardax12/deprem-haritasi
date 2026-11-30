@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import type { Freshness } from '../types/earthquake';
+import { formatTsiTime, formatUtcTime } from '../utils/formatters';
 import { IconInfo, IconDownload, IconSeismicLogo } from './Icons';
 
 interface HeaderProps {
@@ -37,7 +38,9 @@ export const Header: React.FC<HeaderProps> = ({
     setDisclaimerDismissed(true);
     try {
       localStorage.setItem('deprem_disclaimer_dismissed', 'true');
-    } catch {}
+    } catch {
+      // Ignore storage failures in restricted browsing contexts
+    }
   };
 
   const getStatusBadge = () => {
@@ -55,13 +58,10 @@ export const Header: React.FC<HeaderProps> = ({
   };
 
   const formatLastFetch = (isoStr?: string | null) => {
-    if (!isoStr) return 'Bilinmiyor';
-    try {
-      const date = new Date(isoStr);
-      return date.toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) + ' TSİ';
-    } catch {
-      return isoStr;
-    }
+    const tsi = formatTsiTime(isoStr);
+    if (tsi === 'Bilinmiyor') return tsi;
+    const utc = formatUtcTime(isoStr);
+    return utc ? `${tsi} (${utc})` : tsi;
   };
 
   const countDisplay = itemsCount !== undefined && totalCount > itemsCount
@@ -101,15 +101,17 @@ export const Header: React.FC<HeaderProps> = ({
           </div>
           <div>
             <h1 className="header-title">Türkiye Deprem İzleme Haritası</h1>
-            <p className="header-subtitle">AFAD & Kandilli Açık Deprem Kataloğu • {countDisplay} Olay Listelendi</p>
+            <p className="header-subtitle">
+              AFAD &amp; Kandilli Açık Deprem Kataloğu • <span className="tabular-nums">{countDisplay}</span> Olay Listelendi
+            </p>
           </div>
         </div>
 
         <div className="header-actions">
           <div className="status-indicators">
-            <span className="source-label">Kaynaklar: <strong>AFAD & Kandilli</strong></span>
+            <span className="source-label">Kaynaklar: <strong>AFAD &amp; Kandilli</strong></span>
             {getStatusBadge()}
-            <span className="last-sync-time">
+            <span className="last-sync-time tabular-nums">
               Son Kontrol: {formatLastFetch(freshness?.lastSuccessfulFetchAt)}
             </span>
           </div>

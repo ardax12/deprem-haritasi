@@ -2,6 +2,14 @@ import React, { useState } from 'react';
 import type { EarthquakeItem } from '../types/earthquake';
 import { parseItemLocation } from '../utils/locationHelper';
 import { formatRelativeTime } from '../utils/timeHelper';
+import {
+  formatDepth,
+  formatMagnitudeValue,
+  formatSolutionQuality,
+  formatSourceLabel,
+  formatTsiWithUtc,
+  getMagClass
+} from '../utils/formatters';
 import { IconClock, IconSea, IconLake, IconGlobe, IconAlertTriangle, IconSearch, IconInfo } from './Icons';
 
 interface EarthquakeListProps {
@@ -17,41 +25,6 @@ interface EarthquakeListProps {
   error?: string | null;
   onRetry?: () => void;
 }
-
-const getMagClass = (val?: number | null) => {
-  if (val === null || val === undefined) return 'mag-gray';
-  if (val < 3.0) return 'mag-green';
-  if (val < 4.5) return 'mag-yellow';
-  if (val < 6.0) return 'mag-orange';
-  return 'mag-red';
-};
-
-const formatDate = (isoStr: string) => {
-  try {
-    const date = new Date(isoStr);
-    const tsi = date.toLocaleString('tr-TR', {
-      day: 'numeric',
-      month: 'short',
-      year: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit'
-    }) + ' TSİ';
-
-    const utcTime = date.toISOString().substring(11, 16) + ' UTC';
-    return `${tsi} (${utcTime})`;
-  } catch {
-    return isoStr;
-  }
-};
-
-const formatQuality = (quality?: string | null) => {
-  if (!quality) return '';
-  const q = quality.toUpperCase();
-  if (q === 'AUTOMATIC') return 'Otomatik';
-  if (q === 'MANUAL' || q === 'MANUAL_REVIEWED') return 'İncelendi';
-  if (q === 'PRELIMINARY') return 'Ön Çözüm';
-  return quality;
-};
 
 interface EarthquakeCardItemProps {
   item: EarthquakeItem;
@@ -70,6 +43,8 @@ const EarthquakeCardItem = React.memo<EarthquakeCardItemProps>(({
   const magType = item.magnitude?.type ?? '';
   const loc = parseItemLocation(item);
   const relTime = formatRelativeTime(item.occurredAt);
+  const magDisplay = formatMagnitudeValue(magVal);
+  const depthDisplay = formatDepth(item.depthKm);
 
   return (
     <article
@@ -77,7 +52,7 @@ const EarthquakeCardItem = React.memo<EarthquakeCardItemProps>(({
       tabIndex={0}
       role="button"
       aria-current={isSelected ? 'true' : undefined}
-      aria-label={`${loc.displayTitle}, Büyüklük ${magVal !== null && magVal !== undefined ? magVal.toFixed(1) : 'Raporlanmadı'}, Derinlik ${item.depthKm !== null ? `${item.depthKm} km` : 'Raporlanmadı'}`}
+      aria-label={`${loc.displayTitle}, Büyüklük ${magDisplay}${magType && magVal !== null && magVal !== undefined ? ` ${magType}` : ''}, Derinlik ${depthDisplay}`}
       onClick={() => onSelect(item)}
       onKeyDown={(e) => {
         if (e.target !== e.currentTarget) return;
@@ -89,7 +64,7 @@ const EarthquakeCardItem = React.memo<EarthquakeCardItemProps>(({
     >
       <div className="card-top">
         <div className={`mag-badge ${getMagClass(magVal)}`}>
-          <span className="mag-value">{magVal !== null && magVal !== undefined ? magVal.toFixed(1) : '-'}</span>
+          <span className="mag-value tabular-nums">{magVal !== null && magVal !== undefined ? magVal.toFixed(1) : '—'}</span>
           {magType ? <span className="mag-type">{magType}</span> : null}
         </div>
 
@@ -101,7 +76,7 @@ const EarthquakeCardItem = React.memo<EarthquakeCardItemProps>(({
             {relTime && <span className="badge-rel-time">{relTime}</span>}
           </div>
           <div className="card-time">
-            <span className="time-with-icon"><IconClock size={12} /> {formatDate(item.occurredAt)}</span>
+            <span className="time-with-icon tabular-nums"><IconClock size={12} /> {formatTsiWithUtc(item.occurredAt)}</span>
             {loc.isLake ? (
               <span className="card-env-tag lake"><IconLake size={12} /> Göl İçi</span>
             ) : loc.isOffshore ? (
@@ -115,30 +90,30 @@ const EarthquakeCardItem = React.memo<EarthquakeCardItemProps>(({
 
       <div className="card-specs card-details">
         <span className={`source-tag ${item.source === 'KOERI' ? 'tag-koeri' : 'tag-afad'}`}>
-          {item.source === 'KOERI' ? 'Kandilli' : 'AFAD'}
+          {formatSourceLabel(item.source)}
         </span>
         <span className="detail-dot">•</span>
         <span className="detail-item">
-          Derinlik: <strong>{item.depthKm !== null ? `${item.depthKm} km` : 'Raporlanmadı'}</strong>
+          Derinlik: <strong className="tabular-nums">{depthDisplay}</strong>
         </span>
         {item.solutionQuality && (
           <>
             <span className="detail-dot">•</span>
-            <span className="detail-quality-badge">{formatQuality(item.solutionQuality)}</span>
+            <span className="detail-quality-badge">{formatSolutionQuality(item.solutionQuality, true)}</span>
           </>
         )}
         {item.matchStatus === 'AUTO_MATCHED' && (
           <>
             <span className="detail-dot">•</span>
             <span className="detail-matched-badge" title="AFAD ve Kandilli bültenleriyle karşılıklı doğrulanmış sismik olay">
-              ✓ AFAD & Kandilli Doğrulandı
+              ✓ AFAD &amp; Kandilli Doğrulandı
             </span>
           </>
         )}
         {item.revisionNumber > 1 && (
           <>
             <span className="detail-dot">•</span>
-            <span className="detail-rev-badge">Güncellendi (Rev. {item.revisionNumber})</span>
+            <span className="detail-rev-badge tabular-nums">Güncellendi (Rev. {item.revisionNumber})</span>
           </>
         )}
       </div>
@@ -151,7 +126,7 @@ const EarthquakeCardItem = React.memo<EarthquakeCardItemProps>(({
             e.stopPropagation();
             onOpenDetail(item);
           }}
-          aria-label={`${loc.displayTitle} deprem detaylarını aç, büyüklük ${magVal !== null && magVal !== undefined ? magVal.toFixed(1) : ''} ${magType}`}
+          aria-label={`${loc.displayTitle} deprem detaylarını aç, büyüklük ${magDisplay}${magType && magVal !== null && magVal !== undefined ? ` ${magType}` : ''}`}
         >
           Detayları Gör →
         </button>
@@ -200,7 +175,6 @@ export const EarthquakeList: React.FC<EarthquakeListProps> = ({
               type="button"
               className="btn-error-retry"
               onClick={onRetry}
-              style={{ marginTop: '12px', padding: '8px 18px', borderRadius: '6px', background: '#2563eb', color: '#fff', border: 'none', cursor: 'pointer', fontWeight: 600 }}
             >
               Tekrar Dene
             </button>
@@ -229,7 +203,7 @@ export const EarthquakeList: React.FC<EarthquakeListProps> = ({
   return (
     <div className="list-wrapper">
       <div className="list-header">
-        <h2 className="list-title">Deprem Olayları ({countDisplay})</h2>
+        <h2 className="list-title">Deprem Olayları (<span className="tabular-nums">{countDisplay}</span>)</h2>
         <span className="list-hint">Haritada görmek için tıklayın</span>
       </div>
 
@@ -238,7 +212,7 @@ export const EarthquakeList: React.FC<EarthquakeListProps> = ({
           <div className="advisory-content">
             <IconInfo size={16} className="advisory-icon" />
             <p className="advisory-text">
-              <strong>Sarsıntı mı hissettiniz?</strong> AFAD istasyonlarının ilk otomatik çözümleri genellikle 2–5 dakika içinde sisteme yansır. Sayfa otomatik güncellenmektedir.
+              <strong>Sarsıntı mı hissettiniz?</strong> AFAD ve Kandilli istasyonlarının ilk otomatik çözümleri genellikle 2–5 dakika içinde sisteme yansır. Sayfa otomatik güncellenmektedir.
             </p>
           </div>
           <button

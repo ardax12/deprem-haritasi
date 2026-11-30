@@ -17,6 +17,8 @@ export const InfoModal: React.FC<InfoModalProps> = ({ isOpen, onClose }) => {
     if (!isOpen) return;
 
     previousFocusRef.current = document.activeElement as HTMLElement | null;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
 
     const timer = setTimeout(() => {
       closeBtnRef.current?.focus();
@@ -56,6 +58,7 @@ export const InfoModal: React.FC<InfoModalProps> = ({ isOpen, onClose }) => {
 
     return () => {
       clearTimeout(timer);
+      document.body.style.overflow = prevOverflow;
       window.removeEventListener('keydown', handleKeyDown);
       if (previousFocusRef.current && typeof previousFocusRef.current.focus === 'function') {
         previousFocusRef.current.focus();
@@ -243,7 +246,7 @@ export const InfoModal: React.FC<InfoModalProps> = ({ isOpen, onClose }) => {
               <div className="info-faq-item">
                 <h4 className="info-faq-question">2. Haritadaki renkler neyi temsil ediyor?</h4>
                 <p className="info-faq-answer">
-                  Renkler büyüklük şiddetini gösterir: <strong>M &lt; 3.0</strong> hafif (yeşil/mavi halkalar), <strong>M 3.0 - 4.9</strong> orta şiddetli hissedilebilir (sarı/turuncu halkalar), <strong>M ≥ 5.0</strong> kuvvetli sarsıntılar (kırmızı ve genişleyen dalgalar).
+                  Renkler büyüklük şiddetini gösterir: <strong>M &lt; 3.0</strong> hafif (yeşil), <strong>M 3.0 – 4.4</strong> orta (sarı), <strong>M 4.5 – 5.9</strong> hissedilebilir/kuvvetli (turuncu), <strong>M ≥ 6.0</strong> yüksek şiddetli (kırmızı). Büyüklük bilgisi henüz raporlanmamış kayıtlar nötr gri renkle gösterilir.
                 </p>
               </div>
 
@@ -257,7 +260,7 @@ export const InfoModal: React.FC<InfoModalProps> = ({ isOpen, onClose }) => {
               <div className="info-faq-item">
                 <h4 className="info-faq-question">4. Bu bir erken uyarı sistemi midir?</h4>
                 <p className="info-faq-answer">
-                  Hayır. Bu harita bir erken uyarı veya tahmin sistemi değildir. Meydana gelmiş ve AFAD istasyonları tarafından kaydedilmiş sarsıntıların doğrulanmış açık kataloğudur.
+                  Hayır. Bu harita bir erken uyarı veya tahmin sistemi değildir. Meydana gelmiş ve AFAD ile Kandilli Rasathanesi (KOERI) istasyonları tarafından kaydedilmiş sarsıntıların doğrulanmış açık kataloğudur.
                 </p>
               </div>
             </div>
@@ -313,7 +316,7 @@ export const InfoModal: React.FC<InfoModalProps> = ({ isOpen, onClose }) => {
               AFAD Deprem Dairesi ↗
             </a>
             <a
-              href="http://www.koeri.boun.edu.tr/scripts/lst0.asp"
+              href="https://www.koeri.boun.edu.tr/scripts/lst0.asp"
               target="_blank"
               rel="noopener noreferrer"
               className="external-link"

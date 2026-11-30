@@ -2,6 +2,7 @@ import React from 'react';
 import type { EarthquakeItem } from '../types/earthquake';
 import { parseItemLocation } from '../utils/locationHelper';
 import { formatRelativeTime } from '../utils/timeHelper';
+import { formatMagnitudeWithScale } from '../utils/formatters';
 
 interface AiSummarySnippetProps {
   items: EarthquakeItem[];
@@ -23,8 +24,8 @@ export const AiSummarySnippet: React.FC<AiSummarySnippetProps> = ({
   // Find max magnitude in current set
   let maxItem = items[0];
   for (const it of items) {
-    const val = it.magnitude?.value ?? 0;
-    const currentMax = maxItem.magnitude?.value ?? 0;
+    const val = it.magnitude?.value ?? -Infinity;
+    const currentMax = maxItem.magnitude?.value ?? -Infinity;
     if (val > currentMax) {
       maxItem = it;
     }
@@ -37,9 +38,7 @@ export const AiSummarySnippet: React.FC<AiSummarySnippetProps> = ({
     }
   }
   const maxLoc = parseItemLocation(maxItem);
-  const maxMagVal = maxItem.magnitude?.value !== null && maxItem.magnitude?.value !== undefined
-    ? `M${maxItem.magnitude.value.toFixed(1)}`
-    : 'Bilinmiyor';
+  const maxMagVal = formatMagnitudeWithScale(maxItem.magnitude);
 
   const relTime = formatRelativeTime(latestItem.occurredAt);
 
@@ -68,17 +67,17 @@ export const AiSummarySnippet: React.FC<AiSummarySnippetProps> = ({
       <p className="ai-summary-text">
         {provinceName ? (
           <>
-            <strong>{provinceName}</strong> ve yakın çevresinde {timeRangePhrase} toplam <strong>{totalCount}</strong> sarsıntı{magConstraint} kaydedildi.
+            <strong>{provinceName}</strong> ve yakın çevresinde {timeRangePhrase} toplam <strong className="tabular-nums">{totalCount}</strong> sarsıntı<span className="tabular-nums">{magConstraint}</span> kaydedildi.
             {maxItem && (
-              <> En belirgin hareket: <strong>{maxLoc.displayTitle}</strong> ({maxMagVal}).</>
+              <> En belirgin hareket: <strong>{maxLoc.displayTitle}</strong> (<span className="tabular-nums">{maxMagVal}</span>).</>
             )}
             {relTime && <> Son kayıt: <em>{relTime}</em>.</>}
           </>
         ) : (
           <>
-            Türkiye ve komşu bölgelerde {timeRangePhrase} toplam <strong>{totalCount}</strong> sarsıntı{magConstraint} kaydedildi.
+            Türkiye ve komşu bölgelerde {timeRangePhrase} toplam <strong className="tabular-nums">{totalCount}</strong> sarsıntı<span className="tabular-nums">{magConstraint}</span> kaydedildi.
             {maxItem && (
-              <> En büyük hareket: <strong>{maxLoc.displayTitle}</strong> ({maxMagVal}).</>
+              <> En büyük hareket: <strong>{maxLoc.displayTitle}</strong> (<span className="tabular-nums">{maxMagVal}</span>).</>
             )}
             {relTime && <> Son olay: <em>{relTime}</em>.</>}
           </>

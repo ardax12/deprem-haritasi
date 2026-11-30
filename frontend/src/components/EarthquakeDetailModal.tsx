@@ -3,6 +3,16 @@ import type { EarthquakeItem, EarthquakeDetail } from '../types/earthquake';
 import { fetchEarthquakeDetail } from '../services/api';
 import { parseItemLocation } from '../utils/locationHelper';
 import { formatRelativeTime } from '../utils/timeHelper';
+import {
+  formatTsiDateTime,
+  formatUtcDateTime,
+  formatMagnitudeValue,
+  formatMagnitudeCompact,
+  formatDepth,
+  formatSolutionQuality,
+  formatSourceLabel,
+  getMagClass
+} from '../utils/formatters';
 import { IconSea, IconLake, IconGlobe, IconLand, IconShare, IconCheck, IconAlertTriangle } from './Icons';
 import { FeltSummaryCard } from './FeltSummaryCard';
 
@@ -17,65 +27,40 @@ export const EarthquakeDetailModal: React.FC<EarthquakeDetailModalProps> = ({ it
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState<boolean>(false);
+  const [nestedWizardOpen, setNestedWizardOpen] = useState<boolean>(false);
 
   if (item && item.id !== prevItemId) {
     setPrevItemId(item.id);
     setDetail(null);
     setLoading(true);
     setError(null);
+    setNestedWizardOpen(false);
   }
 
   const modalRef = useRef<HTMLDivElement>(null);
   const closeBtnRef = useRef<HTMLButtonElement>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
 
   const activeItem = detail ? detail.current : item;
   const parsedLoc = activeItem ? parseItemLocation(activeItem) : null;
   const relTime = formatRelativeTime(activeItem?.occurredAt);
 
-  const formatDate = (isoStr?: string | null) => {
-    if (!isoStr) return '-';
-    try {
-      const date = new Date(isoStr);
-      return date.toLocaleString('tr-TR', {
-        day: 'numeric',
-        month: 'long',
-        year: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit',
-        second: '2-digit'
-      }) + ' TSİ';
-    } catch {
-      return isoStr;
-    }
-  };
-
-  const formatUtcDate = (isoStr?: string | null) => {
-    if (!isoStr) return '-';
-    try {
-      const d = new Date(isoStr);
-      return d.toISOString().replace('T', ' ').substring(0, 19) + ' UTC';
-    } catch {
-      return isoStr;
-    }
-  };
-
-  const formatSolutionQuality = (quality?: string | null) => {
-    if (!quality) return '';
-    const q = quality.toUpperCase();
-    if (q === 'AUTOMATIC') return 'Otomatik Çözüm';
-    if (q === 'MANUAL' || q === 'MANUAL_REVIEWED') return 'Uzman İncelemesi';
-    if (q === 'PRELIMINARY') return 'Ön Çözüm';
-    return quality;
-  };
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
 
   const handleShare = async () => {
     if (!item || !activeItem || !parsedLoc) return;
-    const shareUrl = `${window.location.origin}${window.location.pathname}?event=${encodeURIComponent(item.id)}`;
-    const magVal = activeItem?.magnitude?.value !== null && activeItem?.magnitude?.value !== undefined ? `M${activeItem.magnitude.value}` : 'Deprem';
+    const shareUrl = `${window.location.origin}/deprem/${encodeURIComponent(item.id)}`;
+    const magVal = formatMagnitudeCompact(activeItem.magnitude);
     const shareTitle = `${magVal} - ${parsedLoc.displayTitle}`;
-    const shareSource = activeItem?.source === 'KOERI' ? 'Kandilli' : 'AFAD';
-    const shareText = `${parsedLoc.displayTitle} bölgesinde ${magVal} büyüklüğünde deprem (${formatDate(activeItem?.occurredAt)}). ${shareSource} verisiyle inceleyin:`;
+    const shareSource = formatSourceLabel(activeItem.source);
+    const shareText = `${parsedLoc.displayTitle} bölgesinde ${magVal} büyüklüğünde deprem (${formatTsiDateTime(activeItem.occurredAt, { month: 'long', withSeconds: true })}). ${shareSource} verisiyle inceleyin:`;
 
     if (typeof navigator !== 'undefined' && navigator.share) {
       try {
@@ -85,15 +70,18 @@ export const EarthquakeDetailModal: React.FC<EarthquakeDetailModalProps> = ({ it
           url: shareUrl
         });
         return;
-      } catch (err: any) {
-        if (err.name === 'AbortError') return;
+      } catch (err: unknown) {
+        if (err instanceof Error && err.name === 'AbortError') return;
       }
     }
 
     try {
       await navigator.clipboard.writeText(shareUrl);
       setCopied(true);
-      setTimeout(() => setCopied(false), 2500);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => setCopied(false), 2500);
     } catch (err) {
       console.warn('Bağlantı panoya kopyalanamadı:', err);
     }
@@ -106,13 +94,13 @@ export const EarthquakeDetailModal: React.FC<EarthquakeDetailModalProps> = ({ it
     const controller = new AbortController();
 
     fetchEarthquakeDetail(itemId, controller.signal)
-      .then(res => {
+      .then((res) => {
         setDetail(res);
         setLoading(false);
       })
-      .catch(err => {
-        if (err.name === 'AbortError') return;
-        setError(err.message || 'Detaylar yüklenemedi');
+      .catch((err: unknown) => {
+        if (err instanceof Error && err.name === 'AbortError') return;
+        setError(err instanceof Error ? err.message : 'Detaylar yüklenemedi');
         setLoading(false);
       });
 
@@ -124,12 +112,25 @@ export const EarthquakeDetailModal: React.FC<EarthquakeDetailModalProps> = ({ it
   useEffect(() => {
     if (!item) return;
 
-    // Capture currently focused element to restore upon close
     previousFocusRef.current = document.activeElement as HTMLElement | null;
+    const prevBodyOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
 
-    const timer = setTimeout(() => {
+    const timer = window.setTimeout(() => {
       closeBtnRef.current?.focus();
     }, 50);
+
+    return () => {
+      window.clearTimeout(timer);
+      document.body.style.overflow = prevBodyOverflow;
+      if (previousFocusRef.current && typeof previousFocusRef.current.focus === 'function') {
+        previousFocusRef.current.focus();
+      }
+    };
+  }, [item]);
+
+  useEffect(() => {
+    if (!item || nestedWizardOpen) return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -146,14 +147,21 @@ export const EarthquakeDetailModal: React.FC<EarthquakeDetailModalProps> = ({ it
 
         const first = focusables[0];
         const last = focusables[focusables.length - 1];
+        const active = document.activeElement;
+
+        if (!modalRef.current.contains(active)) {
+          e.preventDefault();
+          first.focus();
+          return;
+        }
 
         if (e.shiftKey) {
-          if (document.activeElement === first) {
+          if (active === first) {
             e.preventDefault();
             last.focus();
           }
         } else {
-          if (document.activeElement === last) {
+          if (active === last) {
             e.preventDefault();
             first.focus();
           }
@@ -162,17 +170,17 @@ export const EarthquakeDetailModal: React.FC<EarthquakeDetailModalProps> = ({ it
     };
 
     window.addEventListener('keydown', handleKeyDown);
-
     return () => {
-      clearTimeout(timer);
       window.removeEventListener('keydown', handleKeyDown);
-      if (previousFocusRef.current && typeof previousFocusRef.current.focus === 'function') {
-        previousFocusRef.current.focus();
-      }
     };
-  }, [item, onClose]);
+  }, [item, onClose, nestedWizardOpen]);
 
   if (!item || !parsedLoc) return null;
+
+  const sourceShort = formatSourceLabel(detail?.current.source ?? item.source);
+  const magValue = detail?.current.magnitude?.value;
+  const hasMagValue = magValue !== null && magValue !== undefined;
+  const hasDepth = detail?.current.depthKm !== null && detail?.current.depthKm !== undefined;
 
   return (
     <div className="modal-backdrop" onClick={onClose} role="dialog" aria-modal="true" aria-labelledby="modal-title">
@@ -217,7 +225,7 @@ export const EarthquakeDetailModal: React.FC<EarthquakeDetailModalProps> = ({ it
                 </>
               )}
             </button>
-            <button ref={closeBtnRef} className="btn-modal-close" onClick={onClose} aria-label="Pencereyi Kapat">✕</button>
+            <button ref={closeBtnRef} className="btn-modal-close" type="button" onClick={onClose} aria-label="Pencereyi Kapat">✕</button>
           </div>
         </div>
 
@@ -238,29 +246,31 @@ export const EarthquakeDetailModal: React.FC<EarthquakeDetailModalProps> = ({ it
 
           {!loading && detail && (
             <div className="modal-content-grid">
-              <div className="modal-metric-card">
+              <div className={`modal-metric-card modal-metric-mag ${getMagClass(magValue)}`}>
                 <span className="metric-label">Büyüklük</span>
-                <span className="metric-value-huge">
-                  {detail.current.magnitude?.value !== null && detail.current.magnitude?.value !== undefined ? detail.current.magnitude?.value : 'Raporlanmadı'}
-                  <small>{detail.current.magnitude?.type ?? ''}</small>
+                <span className="metric-value-huge tabular-nums">
+                  {formatMagnitudeValue(magValue)}
+                  {hasMagValue && detail.current.magnitude?.type ? (
+                    <small>{detail.current.magnitude.type}</small>
+                  ) : null}
                 </span>
                 <span className="metric-hint">
-                  Kaynak: <strong>{detail.current.source === 'KOERI' ? 'Kandilli' : 'AFAD'}</strong>
+                  Kaynak: <strong>{sourceShort}</strong>
                   {detail.current.solutionQuality ? ` (${formatSolutionQuality(detail.current.solutionQuality)})` : ''}
                 </span>
               </div>
 
               <div className="modal-metric-card">
                 <span className="metric-label">Odak Derinliği</span>
-                <span className="metric-value-huge">
-                  {detail.current.depthKm !== null ? `${detail.current.depthKm}` : 'Raporlanmadı'}
-                  <small>km</small>
+                <span className="metric-value-huge tabular-nums">
+                  {hasDepth ? detail.current.depthKm : 'Raporlanmadı'}
+                  {hasDepth ? <small>km</small> : null}
                 </span>
                 <span className="metric-hint">Yeraltı derinliği</span>
               </div>
 
               <div className="full-width">
-                <FeltSummaryCard item={detail.current} />
+                <FeltSummaryCard item={detail.current} onWizardOpenChange={setNestedWizardOpen} />
               </div>
 
               <div className="modal-info-section full-width">
@@ -280,18 +290,18 @@ export const EarthquakeDetailModal: React.FC<EarthquakeDetailModalProps> = ({ it
                       <span className="info-val">{parsedLoc.nearestSettlement || detail.current.district || '-'}</span>
                     </div>
                     <div className="info-item">
-                      <span className="info-label">Kıyıya Mesafe (AFAD):</span>
-                      <span className="info-val">
+                      <span className="info-label">Kıyıya Mesafe ({sourceShort}):</span>
+                      <span className="info-val tabular-nums">
                         {parsedLoc.distanceKm !== null ? `${parsedLoc.distanceKm} km açıkta` : 'Göl İçi'}
                       </span>
                     </div>
                     <div className="info-item">
                       <span className="info-label">Enlem (Latitude):</span>
-                      <span className="info-val">{detail.current.latitude.toFixed(5)}° N</span>
+                      <span className="info-val tabular-nums">{detail.current.latitude.toFixed(5)}° N</span>
                     </div>
                     <div className="info-item">
                       <span className="info-label">Boylam (Longitude):</span>
-                      <span className="info-val">{detail.current.longitude.toFixed(5)}° E</span>
+                      <span className="info-val tabular-nums">{detail.current.longitude.toFixed(5)}° E</span>
                     </div>
                   </div>
                 ) : parsedLoc.isOffshore ? (
@@ -309,18 +319,18 @@ export const EarthquakeDetailModal: React.FC<EarthquakeDetailModalProps> = ({ it
                       <span className="info-val">{parsedLoc.nearestSettlement || detail.current.district || '-'}</span>
                     </div>
                     <div className="info-item">
-                      <span className="info-label">Türkiye Kıyısına Mesafe (AFAD):</span>
-                      <span className="info-val">
+                      <span className="info-label">Türkiye Kıyısına Mesafe ({sourceShort}):</span>
+                      <span className="info-val tabular-nums">
                         {parsedLoc.distanceKm !== null ? `${parsedLoc.distanceKm} km açıkta` : 'Açık Deniz'}
                       </span>
                     </div>
                     <div className="info-item">
                       <span className="info-label">Enlem (Latitude):</span>
-                      <span className="info-val">{detail.current.latitude.toFixed(5)}° N</span>
+                      <span className="info-val tabular-nums">{detail.current.latitude.toFixed(5)}° N</span>
                     </div>
                     <div className="info-item">
                       <span className="info-label">Boylam (Longitude):</span>
-                      <span className="info-val">{detail.current.longitude.toFixed(5)}° E</span>
+                      <span className="info-val tabular-nums">{detail.current.longitude.toFixed(5)}° E</span>
                     </div>
                   </div>
                 ) : parsedLoc.isCrossBorder ? (
@@ -339,17 +349,17 @@ export const EarthquakeDetailModal: React.FC<EarthquakeDetailModalProps> = ({ it
                     </div>
                     <div className="info-item">
                       <span className="info-label">Sınıra Mesafe:</span>
-                      <span className="info-val">
+                      <span className="info-val tabular-nums">
                         {parsedLoc.distanceKm !== null ? `${parsedLoc.distanceKm} km` : '-'}
                       </span>
                     </div>
                     <div className="info-item">
                       <span className="info-label">Enlem (Latitude):</span>
-                      <span className="info-val">{detail.current.latitude.toFixed(5)}° N</span>
+                      <span className="info-val tabular-nums">{detail.current.latitude.toFixed(5)}° N</span>
                     </div>
                     <div className="info-item">
                       <span className="info-label">Boylam (Longitude):</span>
-                      <span className="info-val">{detail.current.longitude.toFixed(5)}° E</span>
+                      <span className="info-val tabular-nums">{detail.current.longitude.toFixed(5)}° E</span>
                     </div>
                   </div>
                 ) : (
@@ -372,11 +382,11 @@ export const EarthquakeDetailModal: React.FC<EarthquakeDetailModalProps> = ({ it
                     </div>
                     <div className="info-item">
                       <span className="info-label">Enlem (Latitude):</span>
-                      <span className="info-val">{detail.current.latitude.toFixed(5)}° N</span>
+                      <span className="info-val tabular-nums">{detail.current.latitude.toFixed(5)}° N</span>
                     </div>
                     <div className="info-item">
                       <span className="info-label">Boylam (Longitude):</span>
-                      <span className="info-val">{detail.current.longitude.toFixed(5)}° E</span>
+                      <span className="info-val tabular-nums">{detail.current.longitude.toFixed(5)}° E</span>
                     </div>
                   </div>
                 )}
@@ -387,19 +397,19 @@ export const EarthquakeDetailModal: React.FC<EarthquakeDetailModalProps> = ({ it
                 <div className="info-grid">
                   <div className="info-item">
                     <span className="info-label">Deprem Oluş Zamanı (TSİ):</span>
-                    <span className="info-val">{formatDate(detail.current.occurredAt)}</span>
+                    <span className="info-val tabular-nums">{formatTsiDateTime(detail.current.occurredAt, { month: 'long', withSeconds: true })}</span>
                   </div>
                   <div className="info-item">
                     <span className="info-label">Deprem Oluş Zamanı (UTC):</span>
-                    <span className="info-val">{formatUtcDate(detail.current.occurredAt)}</span>
+                    <span className="info-val tabular-nums">{formatUtcDateTime(detail.current.occurredAt, { withSeconds: true })}</span>
                   </div>
                   <div className="info-item">
                     <span className="info-label">Uygulamanın Veriyi Alış Zamanı:</span>
-                    <span className="info-val">{formatDate(detail.current.retrievedAt)}</span>
+                    <span className="info-val tabular-nums">{formatTsiDateTime(detail.current.retrievedAt, { month: 'long', withSeconds: true })}</span>
                   </div>
                   <div className="info-item">
                     <span className="info-label">Kaynak Kayıt Kimliği:</span>
-                    <span className="info-val">{detail.current.id}</span>
+                    <span className="info-val tabular-nums">{detail.current.id}</span>
                   </div>
                 </div>
               </div>
@@ -408,7 +418,7 @@ export const EarthquakeDetailModal: React.FC<EarthquakeDetailModalProps> = ({ it
                 <div className="modal-info-section full-width">
                   <h3 className="section-title">Revizyon Geçmişi ({detail.history.length} Sürüm)</h3>
                   <p className="revision-hint">
-                    AFAD tarafından sonradan yeniden hesaplanan ve güncellenen değerlerin şeffaf karşılaştırması:
+                    {sourceShort} tarafından sonradan yeniden hesaplanan ve güncellenen değerlerin şeffaf karşılaştırması:
                   </p>
                   <table className="revision-table">
                     <thead>
@@ -424,10 +434,10 @@ export const EarthquakeDetailModal: React.FC<EarthquakeDetailModalProps> = ({ it
                       {detail.history.map((rev) => (
                         <tr key={rev.revisionNumber} className={rev.revisionNumber === detail.current.revisionNumber ? 'row-current' : ''}>
                           <td><strong>Rev. {rev.revisionNumber}</strong> {rev.revisionNumber === detail.current.revisionNumber ? '(Aktif)' : ''}</td>
-                          <td>{rev.magnitude?.value ?? '-'} {rev.magnitude?.type ?? ''}</td>
-                          <td>{rev.depthKm !== null ? `${rev.depthKm} km` : '-'}</td>
+                          <td className="tabular-nums">{rev.magnitude?.value !== null && rev.magnitude?.value !== undefined ? `${rev.magnitude.value.toFixed(1)} ${rev.magnitude.type ?? ''}`.trim() : 'Raporlanmadı'}</td>
+                          <td className="tabular-nums">{formatDepth(rev.depthKm)}</td>
                           <td>{rev.place || '-'}</td>
-                          <td>{formatDate(rev.retrievedAt)}</td>
+                          <td className="tabular-nums">{formatTsiDateTime(rev.retrievedAt, { month: 'short', withSeconds: true })}</td>
                         </tr>
                       ))}
                     </tbody>
@@ -452,13 +462,13 @@ export const EarthquakeDetailModal: React.FC<EarthquakeDetailModalProps> = ({ it
                     <tbody>
                       <tr>
                         <td><strong>Büyüklük</strong></td>
-                        <td>{detail.current.magnitude?.value ?? '-'} {detail.current.magnitude?.type ?? ''}</td>
-                        <td>{detail.matchedPartner.magnitude?.value ?? '-'} {detail.matchedPartner.magnitude?.type ?? ''}</td>
+                        <td className="tabular-nums">{detail.current.magnitude?.value !== null && detail.current.magnitude?.value !== undefined ? `${detail.current.magnitude.value.toFixed(1)} ${detail.current.magnitude.type ?? ''}`.trim() : 'Raporlanmadı'}</td>
+                        <td className="tabular-nums">{detail.matchedPartner.magnitude?.value !== null && detail.matchedPartner.magnitude?.value !== undefined ? `${detail.matchedPartner.magnitude.value.toFixed(1)} ${detail.matchedPartner.magnitude.type ?? ''}`.trim() : 'Raporlanmadı'}</td>
                       </tr>
                       <tr>
                         <td><strong>Derinlik</strong></td>
-                        <td>{detail.current.depthKm !== null ? `${detail.current.depthKm} km` : '-'}</td>
-                        <td>{detail.matchedPartner.depthKm !== null ? `${detail.matchedPartner.depthKm} km` : '-'}</td>
+                        <td className="tabular-nums">{formatDepth(detail.current.depthKm)}</td>
+                        <td className="tabular-nums">{formatDepth(detail.matchedPartner.depthKm)}</td>
                       </tr>
                       <tr>
                         <td><strong>Konum</strong></td>
@@ -467,13 +477,13 @@ export const EarthquakeDetailModal: React.FC<EarthquakeDetailModalProps> = ({ it
                       </tr>
                       <tr>
                         <td><strong>Koordinatlar</strong></td>
-                        <td>{detail.current.latitude.toFixed(4)}°N, {detail.current.longitude.toFixed(4)}°E</td>
-                        <td>{detail.matchedPartner.latitude.toFixed(4)}°N, {detail.matchedPartner.longitude.toFixed(4)}°E</td>
+                        <td className="tabular-nums">{detail.current.latitude.toFixed(4)}°N, {detail.current.longitude.toFixed(4)}°E</td>
+                        <td className="tabular-nums">{detail.matchedPartner.latitude.toFixed(4)}°N, {detail.matchedPartner.longitude.toFixed(4)}°E</td>
                       </tr>
                       <tr>
                         <td><strong>Oluş Zamanı</strong></td>
-                        <td>{formatDate(detail.current.occurredAt)}</td>
-                        <td>{formatDate(detail.matchedPartner.occurredAt)}</td>
+                        <td className="tabular-nums">{formatTsiDateTime(detail.current.occurredAt, { month: 'short', withSeconds: true })}</td>
+                        <td className="tabular-nums">{formatTsiDateTime(detail.matchedPartner.occurredAt, { month: 'short', withSeconds: true })}</td>
                       </tr>
                       {detail.matchReason && (
                         <tr>

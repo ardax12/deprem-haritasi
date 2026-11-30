@@ -8,13 +8,19 @@ const FeltSurveyWizard = lazy(() =>
 
 interface FeltSummaryCardProps {
   item: EarthquakeItem;
+  onWizardOpenChange?: (open: boolean) => void;
 }
 
-export const FeltSummaryCard: React.FC<FeltSummaryCardProps> = ({ item }) => {
+export const FeltSummaryCard: React.FC<FeltSummaryCardProps> = ({ item, onWizardOpenChange }) => {
   const [summary, setSummary] = useState<FeltReportSummary | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [wizardOpen, setWizardOpen] = useState<boolean>(false);
   const [showProvinces, setShowProvinces] = useState<boolean>(false);
+
+  const setWizardState = (open: boolean) => {
+    setWizardOpen(open);
+    onWizardOpenChange?.(open);
+  };
 
   useEffect(() => {
     let active = true;
@@ -41,7 +47,7 @@ export const FeltSummaryCard: React.FC<FeltSummaryCardProps> = ({ item }) => {
 
   const handleWizardSuccess = (newSummary: FeltReportSummary) => {
     setSummary(newSummary);
-    setWizardOpen(false);
+    setWizardState(false);
   };
 
   const getIntensityBadgeClass = (intensity: number) => {
@@ -51,12 +57,25 @@ export const FeltSummaryCard: React.FC<FeltSummaryCardProps> = ({ item }) => {
     return 'felt-badge-violent';
   };
 
+  const provinceListId = `felt-provinces-${item.id.replace(/[^a-zA-Z0-9_-]/g, '')}`;
+
   return (
     <div className="felt-summary-card">
       <div className="felt-card-header">
         <div className="felt-card-title-group">
-          <svg className="felt-card-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6" />
+          <svg
+            className="felt-card-icon"
+            width="18"
+            height="18"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M2 12h3l2.5-7 4 14 3-9 2.5 5H22" />
           </svg>
           <span className="felt-card-title">Topluluk Hissedilme Düzeyi (EMS-98)</span>
         </div>
@@ -67,7 +86,7 @@ export const FeltSummaryCard: React.FC<FeltSummaryCardProps> = ({ item }) => {
           <button
             type="button"
             className="felt-btn-report-cta"
-            onClick={() => setWizardOpen(true)}
+            onClick={() => setWizardState(true)}
           >
             <svg className="btn-cta-svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <path d="M22 12h-4l-3 9L9 3l-3 9H2" />
@@ -78,7 +97,7 @@ export const FeltSummaryCard: React.FC<FeltSummaryCardProps> = ({ item }) => {
       </div>
 
       {loading ? (
-        <div className="felt-loading">Hissedilme verileri yükleniyor...</div>
+        <div className="felt-loading" aria-live="polite">Hissedilme verileri yükleniyor...</div>
       ) : summary && summary.totalReports > 0 ? (
         <div className="felt-stats-body">
           <div className="felt-metric-row">
@@ -88,7 +107,7 @@ export const FeltSummaryCard: React.FC<FeltSummaryCardProps> = ({ item }) => {
             <div className="felt-metric-info">
               <strong className="felt-category-text">{summary.intensityCategory}</strong>
               <span className="felt-sub-text">
-                Toplam <strong>{summary.totalReports}</strong> vatandaş bildirimi · <em>{summary.dominantReaction}</em>
+                Toplam <strong className="tabular-nums">{summary.totalReports}</strong> vatandaş bildirimi · <em>{summary.dominantReaction}</em>
               </span>
             </div>
           </div>
@@ -98,18 +117,20 @@ export const FeltSummaryCard: React.FC<FeltSummaryCardProps> = ({ item }) => {
               <button
                 type="button"
                 className="felt-btn-toggle-provinces"
+                aria-expanded={showProvinces}
+                aria-controls={provinceListId}
                 onClick={() => setShowProvinces(!showProvinces)}
               >
                 {showProvinces ? '▲ İllere göre dağılımı gizle' : `▼ İllere göre dağılımı gör (${summary.reportsByProvince.length} il)`}
               </button>
 
               {showProvinces && (
-                <div className="felt-province-grid">
+                <div id={provinceListId} className="felt-province-grid">
                   {summary.reportsByProvince.map((p) => (
                     <div key={p.province} className="felt-province-item">
                       <span className="felt-prov-name">{p.province}</span>
-                      <span className="felt-prov-count">{p.count} bildirim</span>
-                      <span className="felt-prov-score">Ort. {p.avgIntensity}</span>
+                      <span className="felt-prov-count tabular-nums">{p.count} bildirim</span>
+                      <span className="felt-prov-score tabular-nums">Ort. {p.avgIntensity.toFixed(1)}</span>
                     </div>
                   ))}
                 </div>
@@ -125,8 +146,8 @@ export const FeltSummaryCard: React.FC<FeltSummaryCardProps> = ({ item }) => {
           {!summary?.alreadyReportedByClient && (
             <button
               type="button"
-              className="btn-primary felt-btn-submit-first"
-              onClick={() => setWizardOpen(true)}
+              className="btn-modal-primary felt-btn-submit-first"
+              onClick={() => setWizardState(true)}
             >
               İlk Bildirimi Siz Yapın →
             </button>
@@ -138,7 +159,7 @@ export const FeltSummaryCard: React.FC<FeltSummaryCardProps> = ({ item }) => {
         <Suspense fallback={null}>
           <FeltSurveyWizard
             item={item}
-            onClose={() => setWizardOpen(false)}
+            onClose={() => setWizardState(false)}
             onSuccess={handleWizardSuccess}
           />
         </Suspense>

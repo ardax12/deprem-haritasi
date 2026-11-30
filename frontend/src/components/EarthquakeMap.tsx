@@ -1,18 +1,47 @@
 import React, { useEffect, useRef, useCallback, useState } from 'react';
 import { Map, Popup, NavigationControl, ScaleControl, AttributionControl, setWorkerUrl } from 'maplibre-gl';
-import type { StyleSpecification } from 'maplibre-gl';
+import type { StyleSpecification, GeoJSONSource } from 'maplibre-gl';
 import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
-import type { GeoJSONSource } from 'maplibre-gl';
 import type { Feature, Point, FeatureCollection } from 'geojson';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import type { EarthquakeItem } from '../types/earthquake';
 import type { ProvinceData } from '../data/provinces';
 import turkishDarkStyleJson from '../assets/turkish-dark-style.json';
-import turkeyFaultsJson from '../assets/turkey-faults.json';
 import { parseItemLocation } from '../utils/locationHelper';
+import {
+  formatDepth,
+  formatMagnitudeCompact,
+  formatMagnitudeWithScale,
+  formatSolutionQuality,
+  formatSourceFullLabel,
+  formatSourceLabel,
+  formatTsiWithUtc
+} from '../utils/formatters';
 
 setWorkerUrl(maplibreWorkerUrl);
 const turkishDarkStyle = turkishDarkStyleJson as unknown as StyleSpecification;
+
+let cachedFaultsGeoJson: FeatureCollection | null = null;
+async function loadFaultsGeoJson(): Promise<FeatureCollection> {
+  if (cachedFaultsGeoJson) return cachedFaultsGeoJson;
+  const mod = await import('../assets/turkey-faults.json');
+  cachedFaultsGeoJson = (mod.default ?? mod) as unknown as FeatureCollection;
+  return cachedFaultsGeoJson;
+}
+
+function prefersReducedMotion(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  );
+}
+
+interface FaultFeatureProps {
+  name?: string;
+  zone?: string;
+  type?: string;
+}
 
 interface EarthquakeMapProps {
   items: EarthquakeItem[];
@@ -33,14 +62,17 @@ export const EarthquakeMap: React.FC<EarthquakeMapProps> = ({
 }) => {
   const mapContainerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<Map | null>(null);
+  const styleReadyRef = useRef<boolean>(false);
   const popupRef = useRef<Popup | null>(null);
   const faultPopupRef = useRef<Popup | null>(null);
+  const shareResetTimerRef = useRef<number | null>(null);
 
   const [showFaults, setShowFaults] = useState<boolean>(() => {
-    if (typeof window !== 'undefined') {
-      return localStorage.getItem('deprem_layer_faults') === 'true';
+    try {
+      return typeof window !== 'undefined' && localStorage.getItem('deprem_layer_faults') === 'true';
+    } catch {
+      return false;
     }
-    return false; // disabled by default per user request
   });
   const showFaultsRef = useRef<boolean>(showFaults);
   useEffect(() => {
@@ -50,8 +82,12 @@ export const EarthquakeMap: React.FC<EarthquakeMapProps> = ({
   const toggleFaults = () => {
     const nextVal = !showFaults;
     setShowFaults(nextVal);
-    if (typeof window !== 'undefined') {
-      localStorage.setItem('deprem_layer_faults', String(nextVal));
+    try {
+      if (typeof window !== 'undefined') {
+        localStorage.setItem('deprem_layer_faults', String(nextVal));
+      }
+    } catch {
+      // Ignore storage failures in restricted contexts
     }
   };
 
@@ -67,9 +103,21 @@ export const EarthquakeMap: React.FC<EarthquakeMapProps> = ({
     onOpenDetailRef.current = onOpenDetail;
   }, [selectedItem, items, onSelect, onOpenDetail]);
 
-  const displayFaultPopup = useCallback((props: any, lngLat: [number, number], mapInstance: Map) => {
+  const clearShareTimer = useCallback(() => {
+    if (shareResetTimerRef.current !== null) {
+      window.clearTimeout(shareResetTimerRef.current);
+      shareResetTimerRef.current = null;
+    }
+  }, []);
+
+  const displayFaultPopup = useCallback((props: FaultFeatureProps, lngLat: [number, number], mapInstance: Map) => {
+    if (popupRef.current) {
+      popupRef.current.remove();
+      popupRef.current = null;
+    }
     if (faultPopupRef.current) {
       faultPopupRef.current.remove();
+      faultPopupRef.current = null;
     }
 
     const typeDesc = props.type === 'STRIKE_SLIP'
@@ -130,52 +178,50 @@ export const EarthquakeMap: React.FC<EarthquakeMapProps> = ({
     row2.appendChild(span2);
     popupContent.appendChild(row2);
 
-    faultPopupRef.current = new Popup({ offset: 10, closeButton: true })
+    const popup = new Popup({ offset: 10, closeButton: true })
       .setLngLat(lngLat)
       .setDOMContent(popupContent)
       .addTo(mapInstance);
+
+    popup.on('close', () => {
+      if (faultPopupRef.current === popup) {
+        faultPopupRef.current = null;
+      }
+    });
+
+    faultPopupRef.current = popup;
   }, []);
 
   const displayPopup = useCallback((item: EarthquakeItem, mapInstance: Map) => {
+    const reducedMotion = prefersReducedMotion();
     mapInstance.flyTo({
       center: [item.longitude, item.latitude],
       zoom: Math.max(mapInstance.getZoom(), 7.5),
-      essential: true
+      duration: reducedMotion ? 0 : 750,
+      essential: false
     });
 
+    clearShareTimer();
+    if (faultPopupRef.current) {
+      faultPopupRef.current.remove();
+      faultPopupRef.current = null;
+    }
     if (popupRef.current) {
       popupRef.current.remove();
+      popupRef.current = null;
     }
 
-    const magText = item.magnitude?.value !== null && item.magnitude?.value !== undefined
-      ? `${item.magnitude.value} ${item.magnitude?.type ?? ''}`.trim()
-      : 'Bilinmiyor';
-
-    const dateTsi = new Date(item.occurredAt).toLocaleString('tr-TR', {
-      day: 'numeric',
-      month: 'short',
-      year: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit'
-    }) + ' TSİ';
-
-    let dateUtc = '';
-    try {
-      dateUtc = new Date(item.occurredAt).toISOString().replace('T', ' ').substring(0, 16) + ' UTC';
-    } catch {
-      dateUtc = item.occurredAt;
-    }
-
-    const dateStr = `${dateTsi} (${dateUtc})`;
-
+    const magText = formatMagnitudeWithScale(item.magnitude);
+    const dateStr = formatTsiWithUtc(item.occurredAt);
+    const depthText = formatDepth(item.depthKm);
     const loc = parseItemLocation(item);
 
-    // Build safe DOM tree without innerHTML injection
+    // Build safe DOM tree without innerHTML injection on untrusted data
     const popupContent = document.createElement('div');
     popupContent.className = 'map-popup-card';
 
     const badge = document.createElement('div');
-    badge.className = 'popup-mag-badge';
+    badge.className = 'popup-mag-badge tabular-nums';
     badge.textContent = magText;
     popupContent.appendChild(badge);
 
@@ -190,6 +236,7 @@ export const EarthquakeMap: React.FC<EarthquakeMapProps> = ({
       const offshoreSpan = document.createElement('span');
       offshoreSpan.textContent = 'En Yakın TR Kıyısı: ';
       const offshoreStrong = document.createElement('strong');
+      offshoreStrong.className = 'tabular-nums';
       offshoreStrong.textContent = `${loc.nearestSettlement} (${loc.distanceKm ?? '-'} km)`;
       offshoreRow.appendChild(offshoreSpan);
       offshoreRow.appendChild(offshoreStrong);
@@ -201,6 +248,7 @@ export const EarthquakeMap: React.FC<EarthquakeMapProps> = ({
     const dateSpan = document.createElement('span');
     dateSpan.textContent = 'Tarih: ';
     const dateStrong = document.createElement('strong');
+    dateStrong.className = 'tabular-nums';
     dateStrong.textContent = dateStr;
     dateRow.appendChild(dateSpan);
     dateRow.appendChild(dateStrong);
@@ -211,27 +259,19 @@ export const EarthquakeMap: React.FC<EarthquakeMapProps> = ({
     const depthSpan = document.createElement('span');
     depthSpan.textContent = 'Derinlik: ';
     const depthStrong = document.createElement('strong');
-    depthStrong.textContent = item.depthKm !== null ? `${item.depthKm} km` : 'Bilinmiyor';
+    depthStrong.className = 'tabular-nums';
+    depthStrong.textContent = depthText;
     depthRow.appendChild(depthSpan);
     depthRow.appendChild(depthStrong);
     popupContent.appendChild(depthRow);
-
-    const formatQuality = (quality?: string | null) => {
-      if (!quality) return '';
-      const q = quality.toUpperCase();
-      if (q === 'AUTOMATIC') return 'Otomatik';
-      if (q === 'MANUAL' || q === 'MANUAL_REVIEWED') return 'Uzman İncelemesi';
-      if (q === 'PRELIMINARY') return 'Ön Çözüm';
-      return quality;
-    };
 
     const srcRow = document.createElement('div');
     srcRow.className = 'popup-row';
     const srcSpan = document.createElement('span');
     srcSpan.textContent = 'Kaynak: ';
     const srcStrong = document.createElement('strong');
-    const sourceLabel = item.source === 'KOERI' ? 'Kandilli (KOERI)' : 'AFAD';
-    const qualityLabel = formatQuality(item.solutionQuality);
+    const sourceLabel = formatSourceFullLabel(item.source);
+    const qualityLabel = formatSolutionQuality(item.solutionQuality, false);
     srcStrong.textContent = qualityLabel ? `${sourceLabel} (${qualityLabel})` : sourceLabel;
     srcRow.appendChild(srcSpan);
     srcRow.appendChild(srcStrong);
@@ -260,18 +300,18 @@ export const EarthquakeMap: React.FC<EarthquakeMapProps> = ({
     });
 
     btnShare.addEventListener('click', async () => {
-      const shareUrl = `${window.location.origin}${window.location.pathname}?event=${encodeURIComponent(item.id)}`;
-      const magVal = item.magnitude?.value !== null && item.magnitude?.value !== undefined ? `M${item.magnitude.value}` : 'Deprem';
-      const shareTitle = `${magVal} - ${loc.displayTitle}`;
-      const sourceName = item.source === 'KOERI' ? 'Kandilli' : 'AFAD';
-      const shareText = `${loc.displayTitle} - ${magVal} deprem (${dateStr}). ${sourceName} verisiyle inceleyin:`;
+      const shareUrl = `${window.location.origin}/deprem/${encodeURIComponent(item.id)}`;
+      const magCompact = formatMagnitudeCompact(item.magnitude);
+      const shareTitle = `${magCompact} - ${loc.displayTitle}`;
+      const sourceName = formatSourceLabel(item.source);
+      const shareText = `${loc.displayTitle} - ${magText} deprem (${dateStr}). ${sourceName} verisiyle inceleyin:`;
 
       if (typeof navigator !== 'undefined' && navigator.share) {
         try {
           await navigator.share({ title: shareTitle, text: shareText, url: shareUrl });
           return;
-        } catch (err: any) {
-          if (err.name === 'AbortError') return;
+        } catch (err: unknown) {
+          if (err instanceof Error && err.name === 'AbortError') return;
         }
       }
 
@@ -279,27 +319,37 @@ export const EarthquakeMap: React.FC<EarthquakeMapProps> = ({
         await navigator.clipboard.writeText(shareUrl);
         const originalHtml = btnShare.innerHTML;
         btnShare.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg><span>Kopyalandı</span>';
-        setTimeout(() => {
+        clearShareTimer();
+        shareResetTimerRef.current = window.setTimeout(() => {
           btnShare.innerHTML = originalHtml;
+          shareResetTimerRef.current = null;
         }, 2000);
       } catch (err) {
         console.warn('Bağlantı kopyalanamadı:', err);
       }
     });
 
-    popupRef.current = new Popup({ offset: 15, closeButton: true })
+    const popup = new Popup({ offset: 15, closeButton: true })
       .setLngLat([item.longitude, item.latitude])
       .setDOMContent(popupContent)
       .addTo(mapInstance);
-  }, []);
+
+    popup.on('close', () => {
+      clearShareTimer();
+      if (popupRef.current === popup) {
+        popupRef.current = null;
+      }
+    });
+
+    popupRef.current = popup;
+  }, [clearShareTimer]);
 
   // Build GeoJSON collection
   const getGeoJSONCollection = useCallback((): FeatureCollection<Point> => {
     const features: Feature<Point>[] = itemsRef.current.map((item) => {
-      const magVal = item.magnitude?.value ?? 0;
-      const magFormatted = item.magnitude?.value !== null && item.magnitude?.value !== undefined
-        ? item.magnitude.value.toFixed(1)
-        : '';
+      const hasMag = item.magnitude?.value !== null && item.magnitude?.value !== undefined && !Number.isNaN(item.magnitude.value);
+      const magVal = hasMag ? item.magnitude!.value! : null;
+      const magFormatted = hasMag ? item.magnitude!.value!.toFixed(1) : '';
 
       return {
         type: 'Feature',
@@ -310,6 +360,7 @@ export const EarthquakeMap: React.FC<EarthquakeMapProps> = ({
         properties: {
           id: item.id,
           magnitude: magVal,
+          sortKey: magVal ?? -1,
           magFormatted,
           type: item.magnitude?.type ?? '',
           place: item.place ?? 'Bilinmeyen Konum',
@@ -325,7 +376,7 @@ export const EarthquakeMap: React.FC<EarthquakeMapProps> = ({
     };
   }, []);
 
-  // Enforce 100% Turkish language labels on map vector symbol layers
+  // Enforce Turkish language labels on map vector symbol layers
   const applyTurkishLabels = useCallback((map: Map) => {
     try {
       const style = map.getStyle();
@@ -366,26 +417,37 @@ export const EarthquakeMap: React.FC<EarthquakeMapProps> = ({
       (map.getSource('earthquakes') as GeoJSONSource).setData(geojsonData);
     }
 
+    const magColorExpression: StyleSpecification['layers'][number] extends never ? never : unknown = [
+      'case',
+      ['==', ['get', 'magnitude'], null],
+      '#64748b',
+      [
+        'step',
+        ['get', 'magnitude'],
+        '#22c55e', 3.0,
+        '#eab308', 4.5,
+        '#f97316', 6.0,
+        '#ef4444'
+      ]
+    ];
+
     if (!map.getLayer('earthquakes-glow')) {
       map.addLayer({
         id: 'earthquakes-glow',
         type: 'circle',
         source: 'earthquakes',
+        layout: {
+          'circle-sort-key': ['get', 'sortKey']
+        },
         paint: {
           'circle-radius': [
-            'interpolate', ['linear'], ['coalesce', ['get', 'magnitude'], 1],
+            'interpolate', ['linear'], ['coalesce', ['get', 'magnitude'], 1.5],
             1, 10,
             3, 18,
             5, 26,
             7, 38
           ],
-          'circle-color': [
-            'step', ['coalesce', ['get', 'magnitude'], 1],
-            '#22c55e', 3.0,
-            '#eab308', 4.5,
-            '#f97316', 6.0,
-            '#ef4444'
-          ],
+          'circle-color': magColorExpression as never,
           'circle-opacity': 0.25,
           'circle-blur': 0.4
         }
@@ -397,21 +459,18 @@ export const EarthquakeMap: React.FC<EarthquakeMapProps> = ({
         id: 'earthquakes-circle',
         type: 'circle',
         source: 'earthquakes',
+        layout: {
+          'circle-sort-key': ['get', 'sortKey']
+        },
         paint: {
           'circle-radius': [
-            'interpolate', ['linear'], ['coalesce', ['get', 'magnitude'], 1],
+            'interpolate', ['linear'], ['coalesce', ['get', 'magnitude'], 1.5],
             1, 6,
             3, 10,
             5, 16,
             7, 24
           ],
-          'circle-color': [
-            'step', ['coalesce', ['get', 'magnitude'], 1],
-            '#22c55e', 3.0,
-            '#eab308', 4.5,
-            '#f97316', 6.0,
-            '#ef4444'
-          ],
+          'circle-color': magColorExpression as never,
           'circle-stroke-width': 1.5,
           'circle-stroke-color': '#090d16'
         }
@@ -434,7 +493,7 @@ export const EarthquakeMap: React.FC<EarthquakeMapProps> = ({
             9.0, 12
           ],
           'text-anchor': 'center',
-          'symbol-sort-key': ['-', ['coalesce', ['get', 'magnitude'], 0]],
+          'symbol-sort-key': ['-', ['coalesce', ['get', 'magnitude'], -1]],
           'text-allow-overlap': false,
           'text-ignore-placement': false
         },
@@ -447,16 +506,28 @@ export const EarthquakeMap: React.FC<EarthquakeMapProps> = ({
     }
   }, [getGeoJSONCollection]);
 
-  // Ensure MTA active fault lines layers exist on the map
-  const ensureFaultLayers = useCallback((map: Map, isVisible: boolean) => {
-    if (!map.getSource('mta-faults')) {
-      map.addSource('mta-faults', {
-        type: 'geojson',
-        data: turkeyFaultsJson as any
-      });
+  // Lazy-load and synchronize MTA active fault line layers
+  const ensureFaultLayers = useCallback(async (map: Map, visible: boolean) => {
+    const hasSource = Boolean(map.getSource('mta-faults'));
+
+    if (!visible && !hasSource) {
+      return;
     }
 
-    const visibility = isVisible ? 'visible' : 'none';
+    if (!hasSource) {
+      const faultsGeoJson = await loadFaultsGeoJson();
+      if (mapRef.current !== map || !styleReadyRef.current) return;
+      if (!map.getSource('mta-faults')) {
+        map.addSource('mta-faults', {
+          type: 'geojson',
+          data: faultsGeoJson
+        });
+      }
+    }
+
+    if (mapRef.current !== map || !styleReadyRef.current) return;
+    const visibility = showFaultsRef.current ? 'visible' : 'none';
+    const beforeId = map.getLayer('earthquakes-glow') ? 'earthquakes-glow' : undefined;
 
     if (!map.getLayer('mta-faults-casing')) {
       map.addLayer({
@@ -464,7 +535,7 @@ export const EarthquakeMap: React.FC<EarthquakeMapProps> = ({
         type: 'line',
         source: 'mta-faults',
         layout: {
-          'visibility': visibility,
+          visibility,
           'line-cap': 'round',
           'line-join': 'round'
         },
@@ -478,7 +549,7 @@ export const EarthquakeMap: React.FC<EarthquakeMapProps> = ({
           ],
           'line-opacity': 0.85
         }
-      }, 'earthquakes-glow');
+      }, beforeId);
     } else {
       map.setLayoutProperty('mta-faults-casing', 'visibility', visibility);
     }
@@ -489,7 +560,7 @@ export const EarthquakeMap: React.FC<EarthquakeMapProps> = ({
         type: 'line',
         source: 'mta-faults',
         layout: {
-          'visibility': visibility,
+          visibility,
           'line-cap': 'round',
           'line-join': 'round'
         },
@@ -509,7 +580,7 @@ export const EarthquakeMap: React.FC<EarthquakeMapProps> = ({
           ],
           'line-opacity': 0.95
         }
-      }, 'earthquakes-glow');
+      }, beforeId);
     } else {
       map.setLayoutProperty('mta-faults-line', 'visibility', visibility);
     }
@@ -521,7 +592,7 @@ export const EarthquakeMap: React.FC<EarthquakeMapProps> = ({
         source: 'mta-faults',
         minzoom: 7.2,
         layout: {
-          'visibility': visibility,
+          visibility,
           'text-field': ['get', 'name'],
           'text-font': ['Noto Sans Regular'],
           'text-size': [
@@ -539,7 +610,7 @@ export const EarthquakeMap: React.FC<EarthquakeMapProps> = ({
           'text-halo-color': '#090d16',
           'text-halo-width': 2.0
         }
-      }, 'earthquakes-glow');
+      }, beforeId);
     } else {
       map.setLayoutProperty('mta-faults-label', 'visibility', visibility);
     }
@@ -550,13 +621,13 @@ export const EarthquakeMap: React.FC<EarthquakeMapProps> = ({
         type: 'line',
         source: 'mta-faults',
         layout: {
-          'visibility': visibility
+          visibility
         },
         paint: {
           'line-width': 18,
           'line-opacity': 0.0
         }
-      });
+      }, beforeId);
     } else {
       map.setLayoutProperty('mta-faults-hitbox', 'visibility', visibility);
     }
@@ -578,6 +649,9 @@ export const EarthquakeMap: React.FC<EarthquakeMapProps> = ({
       ]
     });
 
+    mapRef.current = map;
+    styleReadyRef.current = false;
+
     map.addControl(new NavigationControl({ showCompass: true }), 'top-right');
     map.addControl(new ScaleControl({ unit: 'metric' }), 'bottom-left');
     map.addControl(new AttributionControl({
@@ -586,28 +660,30 @@ export const EarthquakeMap: React.FC<EarthquakeMapProps> = ({
     }), 'bottom-right');
 
     const handleLoaded = () => {
+      if (mapRef.current !== map) return;
+      styleReadyRef.current = true;
       applyTurkishLabels(map);
       ensureEarthquakeLayers(map);
-      ensureFaultLayers(map, showFaultsRef.current);
+      if (showFaultsRef.current) {
+        void ensureFaultLayers(map, true);
+      }
       if (selectedItemRef.current) {
         displayPopup(selectedItemRef.current, map);
       }
     };
 
-    map.on('load', handleLoaded);
-    map.on('style.load', handleLoaded);
+    map.once('load', handleLoaded);
 
     const interactiveLayers = ['earthquakes-circle', 'earthquakes-label'];
 
     // Dynamic click handler for earthquake markers and fault lines
     map.on('click', (e) => {
-      const activeLayers = interactiveLayers.filter(l => map.getLayer(l));
+      const activeLayers = interactiveLayers.filter((l) => map.getLayer(l));
       if (activeLayers.length > 0) {
         const features = map.queryRenderedFeatures(e.point, { layers: activeLayers });
         if (features && features.length > 0) {
-          const feature = features[0];
-          const props = feature.properties as any;
-          const item = itemsRef.current.find(it => it.id === props.id);
+          const props = features[0].properties as { id?: string } | undefined;
+          const item = props?.id ? itemsRef.current.find((it) => it.id === props.id) : undefined;
           if (item) {
             onSelectRef.current(item);
             return;
@@ -619,45 +695,41 @@ export const EarthquakeMap: React.FC<EarthquakeMapProps> = ({
       if (showFaultsRef.current && map.getLayer('mta-faults-hitbox')) {
         const faultFeatures = map.queryRenderedFeatures(e.point, { layers: ['mta-faults-hitbox'] });
         if (faultFeatures && faultFeatures.length > 0) {
-          displayFaultPopup(faultFeatures[0].properties, [e.lngLat.lng, e.lngLat.lat], map);
+          displayFaultPopup(faultFeatures[0].properties as FaultFeatureProps, [e.lngLat.lng, e.lngLat.lat], map);
         }
       }
     });
 
-    // Dynamic pointer cursor on hover
-    map.on('mousemove', (e) => {
-      const activeLayers = interactiveLayers.filter(l => map.getLayer(l));
-      const features = activeLayers.length > 0
-        ? map.queryRenderedFeatures(e.point, { layers: activeLayers })
-        : [];
-
-      if (features.length > 0) {
-        map.getCanvas().style.cursor = 'pointer';
-        return;
-      }
-
-      if (showFaultsRef.current && map.getLayer('mta-faults-hitbox')) {
-        const faultFeatures = map.queryRenderedFeatures(e.point, { layers: ['mta-faults-hitbox'] });
-        if (faultFeatures.length > 0) {
-          map.getCanvas().style.cursor = 'pointer';
-          return;
-        }
-      }
-
+    // Layer-scoped hover cursor (avoids unthrottled queryRenderedFeatures on every mousemove)
+    const setPointer = () => {
+      map.getCanvas().style.cursor = 'pointer';
+    };
+    const clearPointer = () => {
       map.getCanvas().style.cursor = '';
-    });
-
-    mapRef.current = map;
+    };
+    map.on('mouseenter', 'earthquakes-circle', setPointer);
+    map.on('mouseleave', 'earthquakes-circle', clearPointer);
+    map.on('mouseenter', 'earthquakes-label', setPointer);
+    map.on('mouseleave', 'earthquakes-label', clearPointer);
+    map.on('mouseenter', 'mta-faults-hitbox', setPointer);
+    map.on('mouseleave', 'mta-faults-hitbox', clearPointer);
 
     return () => {
+      clearShareTimer();
+      popupRef.current?.remove();
+      popupRef.current = null;
+      faultPopupRef.current?.remove();
+      faultPopupRef.current = null;
+      styleReadyRef.current = false;
+      mapRef.current = null;
       map.remove();
     };
-  }, [applyTurkishLabels, ensureEarthquakeLayers, ensureFaultLayers, displayPopup, displayFaultPopup]);
+  }, [applyTurkishLabels, clearShareTimer, ensureEarthquakeLayers, ensureFaultLayers, displayPopup, displayFaultPopup]);
 
   // Update GeoJSON data when items change
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !map.isStyleLoaded()) return;
+    if (!map || !styleReadyRef.current) return;
 
     const source = map.getSource('earthquakes') as GeoJSONSource | undefined;
     if (source) {
@@ -670,8 +742,12 @@ export const EarthquakeMap: React.FC<EarthquakeMapProps> = ({
   // Synchronize fault layer visibility when showFaults changes
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !map.isStyleLoaded()) return;
-    ensureFaultLayers(map, showFaults);
+    if (!map || !styleReadyRef.current) return;
+    if (!showFaults && faultPopupRef.current) {
+      faultPopupRef.current.remove();
+      faultPopupRef.current = null;
+    }
+    void ensureFaultLayers(map, showFaults);
   }, [showFaults, ensureFaultLayers]);
 
   // Center & popup on selected earthquake
@@ -679,12 +755,14 @@ export const EarthquakeMap: React.FC<EarthquakeMapProps> = ({
     const map = mapRef.current;
     if (!map) return;
     if (!selectedItem) {
+      clearShareTimer();
       popupRef.current?.remove();
       popupRef.current = null;
       return;
     }
+    if (!styleReadyRef.current) return;
     displayPopup(selectedItem, map);
-  }, [selectedItem, displayPopup]);
+  }, [selectedItem, displayPopup, clearShareTimer]);
 
   // Center on active province when selected
   useEffect(() => {
@@ -695,16 +773,18 @@ export const EarthquakeMap: React.FC<EarthquakeMapProps> = ({
     map.flyTo({
       center: [activeProvince.lng, activeProvince.lat],
       zoom: activeProvince.zoom,
-      duration: 900,
-      essential: true
+      duration: prefersReducedMotion() ? 0 : 900,
+      essential: false
     });
   }, [activeProvince]);
 
   // Resize map when visibility changes
   useEffect(() => {
-    if (isVisible) {
+    if (!isVisible) return;
+    const rafId = window.requestAnimationFrame(() => {
       mapRef.current?.resize();
-    }
+    });
+    return () => window.cancelAnimationFrame(rafId);
   }, [isVisible]);
 
   return (

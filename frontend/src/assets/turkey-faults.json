@@ -6,7 +6,7 @@
       "type": "Feature",
       "id": "kaf_saros_ganos",
       "properties": {
-        "name": "Kuzey Anadolu Fay? (Ganos Segmenti)",
+        "name": "Kuzey Anadolu Fayı (Ganos Segmenti)",
         "type": "STRIKE_SLIP",
         "zone": "Kuzey Anadolu Fay Zonu",
         "certainty": "CERTAIN"
@@ -27,7 +27,7 @@
             40.67
           ],
           [
-            27.0,
+            27,
             40.75
           ],
           [
@@ -49,7 +49,7 @@
       "type": "Feature",
       "id": "kaf_marmara_orta",
       "properties": {
-        "name": "Kuzey Anadolu Fay? (Orta Marmara / ??narc?k ?ukuru Segmenti)",
+        "name": "Kuzey Anadolu Fayı (Orta Marmara / Çınarcık Çukuru Segmenti)",
         "type": "STRIKE_SLIP",
         "zone": "Kuzey Anadolu Fay Zonu",
         "certainty": "CERTAIN"
@@ -62,7 +62,7 @@
             40.9
           ],
           [
-            28.0,
+            28,
             40.87
           ],
           [
@@ -74,7 +74,7 @@
             40.82
           ],
           [
-            29.0,
+            29,
             40.78
           ],
           [
@@ -92,7 +92,7 @@
       "type": "Feature",
       "id": "kaf_izmit_sapanca",
       "properties": {
-        "name": "Kuzey Anadolu Fay? (?zmit - Sapanca - Akyaz? Segmenti)",
+        "name": "Kuzey Anadolu Fayı (İzmit - Sapanca - Akyazı Segmenti)",
         "type": "STRIKE_SLIP",
         "zone": "Kuzey Anadolu Fay Zonu",
         "certainty": "CERTAIN"
@@ -109,7 +109,7 @@
             40.72
           ],
           [
-            30.0,
+            30,
             40.72
           ],
           [
@@ -131,7 +131,7 @@
       "type": "Feature",
       "id": "kaf_duzce_bolu",
       "properties": {
-        "name": "Kuzey Anadolu Fay? (D?zce - Bolu Segmenti)",
+        "name": "Kuzey Anadolu Fayı (Düzce - Bolu Segmenti)",
         "type": "STRIKE_SLIP",
         "zone": "Kuzey Anadolu Fay Zonu",
         "certainty": "CERTAIN"
@@ -170,7 +170,7 @@
       "type": "Feature",
       "id": "kaf_gerede_ilgaz",
       "properties": {
-        "name": "Kuzey Anadolu Fay? (Gerede - ?erke? - Ilgaz Segmenti)",
+        "name": "Kuzey Anadolu Fayı (Gerede - Çerkeş - Ilgaz Segmenti)",
         "type": "STRIKE_SLIP",
         "zone": "Kuzey Anadolu Fay Zonu",
         "certainty": "CERTAIN"
@@ -213,7 +213,7 @@
       "type": "Feature",
       "id": "kaf_tosya_osmancik",
       "properties": {
-        "name": "Kuzey Anadolu Fay? (Tosya - Karg? - Osmanc?k Segmenti)",
+        "name": "Kuzey Anadolu Fayı (Tosya - Kargı - Osmancık Segmenti)",
         "type": "STRIKE_SLIP",
         "zone": "Kuzey Anadolu Fay Zonu",
         "certainty": "CERTAIN"
@@ -239,7 +239,7 @@
           ],
           [
             35.1,
-            41.0
+            41
           ],
           [
             35.4,
@@ -252,7 +252,7 @@
       "type": "Feature",
       "id": "kaf_ladik_erbaa",
       "properties": {
-        "name": "Kuzey Anadolu Fay? (Ladik - Ta?ova - Erbaa Segmenti)",
+        "name": "Kuzey Anadolu Fayı (Ladik - Taşova - Erbaa Segmenti)",
         "type": "STRIKE_SLIP",
         "zone": "Kuzey Anadolu Fay Zonu",
         "certainty": "CERTAIN"
@@ -287,7 +287,7 @@
       "type": "Feature",
       "id": "kaf_niksar_susehri",
       "properties": {
-        "name": "Kuzey Anadolu Fay? (Niksar - Re?adiye - Su?ehri Segmenti)",
+        "name": "Kuzey Anadolu Fayı (Niksar - Reşadiye - Suşehri Segmenti)",
         "type": "STRIKE_SLIP",
         "zone": "Kuzey Anadolu Fay Zonu",
         "certainty": "CERTAIN"
@@ -322,7 +322,7 @@
       "type": "Feature",
       "id": "kaf_refahiye_erzincan",
       "properties": {
-        "name": "Kuzey Anadolu Fay? (Refahiye - Erzincan Havzas? Segmenti)",
+        "name": "Kuzey Anadolu Fayı (Refahiye - Erzincan Havzası Segmenti)",
         "type": "STRIKE_SLIP",
         "zone": "Kuzey Anadolu Fay Zonu",
         "certainty": "CERTAIN"
@@ -357,7 +357,7 @@
       "type": "Feature",
       "id": "kaf_yedisu_karliova",
       "properties": {
-        "name": "Kuzey Anadolu Fay? (Yedisu - Karl?ova Segmenti)",
+        "name": "Kuzey Anadolu Fayı (Yedisu - Karlıova Segmenti)",
         "type": "STRIKE_SLIP",
         "zone": "Kuzey Anadolu Fay Zonu",
         "certainty": "CERTAIN"
@@ -392,9 +392,9 @@
       "type": "Feature",
       "id": "kaf_guney_iznik_gemlik",
       "properties": {
-        "name": "KAF G?ney Kol (Geyve - ?znik - Gemlik Segmenti)",
+        "name": "KAF Güney Kol (Geyve - İznik - Gemlik Segmenti)",
         "type": "STRIKE_SLIP",
-        "zone": "Kuzey Anadolu Fay Zonu (G?ney Kol)",
+        "zone": "Kuzey Anadolu Fay Zonu (Güney Kol)",
         "certainty": "CERTAIN"
       },
       "geometry": {
@@ -417,7 +417,7 @@
             40.42
           ],
           [
-            29.0,
+            29,
             40.4
           ],
           [
@@ -431,9 +431,9 @@
       "type": "Feature",
       "id": "kaf_guney_bursa_manyas",
       "properties": {
-        "name": "KAF G?ney Kol (Bursa - Uluabat - Manyas Segmenti)",
+        "name": "KAF Güney Kol (Bursa - Uluabat - Manyas Segmenti)",
         "type": "STRIKE_SLIP",
-        "zone": "Kuzey Anadolu Fay Zonu (G?ney Kol)",
+        "zone": "Kuzey Anadolu Fay Zonu (Güney Kol)",
         "certainty": "CERTAIN"
       },
       "geometry": {
@@ -466,9 +466,9 @@
       "type": "Feature",
       "id": "kaf_guney_yenice_gonen",
       "properties": {
-        "name": "Yenice - G?nen Fay?",
+        "name": "Yenice - Gönen Fayı",
         "type": "STRIKE_SLIP",
-        "zone": "Biga Yar?madas?",
+        "zone": "Biga Yarımadası",
         "certainty": "CERTAIN"
       },
       "geometry": {
@@ -487,7 +487,7 @@
             39.95
           ],
           [
-            27.0,
+            27,
             39.85
           ]
         ]
@@ -497,9 +497,9 @@
       "type": "Feature",
       "id": "daf_karliova_bingol",
       "properties": {
-        "name": "Do?u Anadolu Fay? (Karl?ova - G?yn?k - Bing?l Segmenti)",
+        "name": "Doğu Anadolu Fayı (Karlıova - Göynük - Bingöl Segmenti)",
         "type": "STRIKE_SLIP",
-        "zone": "Do?u Anadolu Fay Zonu",
+        "zone": "Doğu Anadolu Fay Zonu",
         "certainty": "CERTAIN"
       },
       "geometry": {
@@ -515,7 +515,7 @@
           ],
           [
             40.6,
-            39.0
+            39
           ],
           [
             40.45,
@@ -528,9 +528,9 @@
       "type": "Feature",
       "id": "daf_palu_hazar",
       "properties": {
-        "name": "Do?u Anadolu Fay? (Palu - Hazar G?l? Segmenti)",
+        "name": "Doğu Anadolu Fayı (Palu - Hazar Gölü Segmenti)",
         "type": "STRIKE_SLIP",
-        "zone": "Do?u Anadolu Fay Zonu",
+        "zone": "Doğu Anadolu Fay Zonu",
         "certainty": "CERTAIN"
       },
       "geometry": {
@@ -563,9 +563,9 @@
       "type": "Feature",
       "id": "daf_hazar_sincik",
       "properties": {
-        "name": "Do?u Anadolu Fay? (Hazar - Sivrice - Do?anyol Segmenti)",
+        "name": "Doğu Anadolu Fayı (Hazar - Sivrice - Doğanyol Segmenti)",
         "type": "STRIKE_SLIP",
-        "zone": "Do?u Anadolu Fay Zonu",
+        "zone": "Doğu Anadolu Fay Zonu",
         "certainty": "CERTAIN"
       },
       "geometry": {
@@ -576,7 +576,7 @@
             38.35
           ],
           [
-            39.0,
+            39,
             38.25
           ],
           [
@@ -594,9 +594,9 @@
       "type": "Feature",
       "id": "daf_celikhan_erkenek",
       "properties": {
-        "name": "Do?u Anadolu Fay? (?elikhan - Erkenek Segmenti)",
+        "name": "Doğu Anadolu Fayı (Çelikhan - Erkenek Segmenti)",
         "type": "STRIKE_SLIP",
-        "zone": "Do?u Anadolu Fay Zonu",
+        "zone": "Doğu Anadolu Fay Zonu",
         "certainty": "CERTAIN"
       },
       "geometry": {
@@ -611,7 +611,7 @@
             37.95
           ],
           [
-            38.0,
+            38,
             37.85
           ],
           [
@@ -625,9 +625,9 @@
       "type": "Feature",
       "id": "daf_pazarcik_golbasi",
       "properties": {
-        "name": "Do?u Anadolu Fay? (G?lba?? - Pazarc?k Segmenti)",
+        "name": "Doğu Anadolu Fayı (Gölbaşı - Pazarcık Segmenti)",
         "type": "STRIKE_SLIP",
-        "zone": "Do?u Anadolu Fay Zonu",
+        "zone": "Doğu Anadolu Fay Zonu",
         "certainty": "CERTAIN"
       },
       "geometry": {
@@ -656,9 +656,9 @@
       "type": "Feature",
       "id": "daf_turkoglu_antakya",
       "properties": {
-        "name": "Do?u Anadolu Fay? (T?rko?lu - K?r?khan - Antakya / Amanos Segmenti)",
+        "name": "Doğu Anadolu Fayı (Türkoğlu - Kırıkhan - Antakya / Amanos Segmenti)",
         "type": "STRIKE_SLIP",
-        "zone": "Do?u Anadolu Fay Zonu",
+        "zone": "Doğu Anadolu Fay Zonu",
         "certainty": "CERTAIN"
       },
       "geometry": {
@@ -699,9 +699,9 @@
       "type": "Feature",
       "id": "cardak_fayi",
       "properties": {
-        "name": "?ardak Fay? (Elbistan - G?ksun Segmenti)",
+        "name": "Çardak Fayı (Elbistan - Göksun Segmenti)",
         "type": "STRIKE_SLIP",
-        "zone": "S?rg? - ?ardak Fay Zonu",
+        "zone": "Sürgü - Çardak Fay Zonu",
         "certainty": "CERTAIN"
       },
       "geometry": {
@@ -725,7 +725,7 @@
           ],
           [
             36.45,
-            38.0
+            38
           ]
         ]
       }
@@ -734,9 +734,9 @@
       "type": "Feature",
       "id": "malatya_ovacik_fayi",
       "properties": {
-        "name": "Malatya - Ovac?k Fay Zonu",
+        "name": "Malatya - Ovacık Fay Zonu",
         "type": "STRIKE_SLIP",
-        "zone": "Orta Do?u Anadolu",
+        "zone": "Orta Doğu Anadolu",
         "certainty": "CERTAIN"
       },
       "geometry": {
@@ -769,9 +769,9 @@
       "type": "Feature",
       "id": "gediz_grabeni",
       "properties": {
-        "name": "Gediz Grabeni Fay Zonu (Manisa - Salihli - Ala?ehir)",
+        "name": "Gediz Grabeni Fay Zonu (Manisa - Salihli - Alaşehir)",
         "type": "NORMAL",
-        "zone": "Bat? Anadolu Fay Sistemi",
+        "zone": "Batı Anadolu Fay Sistemi",
         "certainty": "CERTAIN"
       },
       "geometry": {
@@ -808,9 +808,9 @@
       "type": "Feature",
       "id": "buyuk_menderes_grabeni",
       "properties": {
-        "name": "B?y?k Menderes Grabeni Fay? (S?ke - Ayd?n - Nazilli - Pamukkale)",
+        "name": "Büyük Menderes Grabeni Fayı (Söke - Aydın - Nazilli - Pamukkale)",
         "type": "NORMAL",
-        "zone": "Bat? Anadolu Fay Sistemi",
+        "zone": "Batı Anadolu Fay Sistemi",
         "certainty": "CERTAIN"
       },
       "geometry": {
@@ -851,9 +851,9 @@
       "type": "Feature",
       "id": "kucuk_menderes_fayi",
       "properties": {
-        "name": "K???k Menderes Fay Zonu (Torbal? - Tire - ?demi?)",
+        "name": "Küçük Menderes Fay Zonu (Torbalı - Tire - Ödemiş)",
         "type": "NORMAL",
-        "zone": "Bat? Anadolu Fay Sistemi",
+        "zone": "Batı Anadolu Fay Sistemi",
         "certainty": "CERTAIN"
       },
       "geometry": {
@@ -882,9 +882,9 @@
       "type": "Feature",
       "id": "simav_fay_zonu",
       "properties": {
-        "name": "Simav Fay Zonu (Bal?kesir - S?nd?rg? - Simav)",
+        "name": "Simav Fay Zonu (Balıkesir - Sındırgı - Simav)",
         "type": "NORMAL",
-        "zone": "Bat? Anadolu Fay Sistemi",
+        "zone": "Batı Anadolu Fay Sistemi",
         "certainty": "CERTAIN"
       },
       "geometry": {
@@ -903,7 +903,7 @@
             39.15
           ],
           [
-            29.0,
+            29,
             39.1
           ],
           [
@@ -917,9 +917,9 @@
       "type": "Feature",
       "id": "bakircay_grabeni",
       "properties": {
-        "name": "Bak?r?ay Grabeni Fay? (Dikili - Bergama - Soma)",
+        "name": "Bakırçay Grabeni Fayı (Dikili - Bergama - Soma)",
         "type": "NORMAL",
-        "zone": "Bat? Anadolu Fay Sistemi",
+        "zone": "Batı Anadolu Fay Sistemi",
         "certainty": "CERTAIN"
       },
       "geometry": {
@@ -948,7 +948,7 @@
       "type": "Feature",
       "id": "edremit_korfezi_fayi",
       "properties": {
-        "name": "Edremit K?rfezi Fay Zonu",
+        "name": "Edremit Körfezi Fay Zonu",
         "type": "NORMAL",
         "zone": "Kuzey Ege",
         "certainty": "CERTAIN"
@@ -965,7 +965,7 @@
             39.55
           ],
           [
-            27.0,
+            27,
             39.58
           ]
         ]
@@ -975,9 +975,9 @@
       "type": "Feature",
       "id": "gokova_fay_zonu",
       "properties": {
-        "name": "G?kova Grabeni Fay Zonu (Kos - Dat?a - Mu?la)",
+        "name": "Gökova Grabeni Fay Zonu (Kos - Datça - Muğla)",
         "type": "NORMAL",
-        "zone": "G?neybat? Anadolu",
+        "zone": "Güneybatı Anadolu",
         "certainty": "CERTAIN"
       },
       "geometry": {
@@ -1006,9 +1006,9 @@
       "type": "Feature",
       "id": "tuz_golu_fay_zonu",
       "properties": {
-        "name": "Tuz G?l? Fay Zonu (Cihanbeyli - ?erefliko?hisar - Aksaray)",
+        "name": "Tuz Gölü Fay Zonu (Cihanbeyli - Şereflikoçhisar - Aksaray)",
         "type": "STRIKE_SLIP",
-        "zone": "?? Anadolu Fay Ku?a??",
+        "zone": "İç Anadolu Fay Kuşağı",
         "certainty": "CERTAIN"
       },
       "geometry": {
@@ -1041,7 +1041,7 @@
       "type": "Feature",
       "id": "ecemis_fay_zonu",
       "properties": {
-        "name": "Ecemi? Fay? (Kayseri - Develi - ?amard? - Pozant?)",
+        "name": "Ecemiş Fayı (Kayseri - Develi - Çamardı - Pozantı)",
         "type": "STRIKE_SLIP",
         "zone": "Orta Toroslar",
         "certainty": "CERTAIN"
@@ -1076,9 +1076,9 @@
       "type": "Feature",
       "id": "eskisehir_fay_zonu",
       "properties": {
-        "name": "Eski?ehir Fay Zonu (?n?n? - Eski?ehir - Sivrihisar)",
+        "name": "Eskişehir Fay Zonu (İnönü - Eskişehir - Sivrihisar)",
         "type": "STRIKE_SLIP",
-        "zone": "?? Bat? Anadolu",
+        "zone": "İç Batı Anadolu",
         "certainty": "CERTAIN"
       },
       "geometry": {
@@ -1097,7 +1097,7 @@
             39.75
           ],
           [
-            31.0,
+            31,
             39.65
           ],
           [
@@ -1111,9 +1111,9 @@
       "type": "Feature",
       "id": "fethiye_burdur_zonu",
       "properties": {
-        "name": "Fethiye - Burdur Fay Zonu (Fethiye - ?ameli - G?lhisar - Burdur)",
+        "name": "Fethiye - Burdur Fay Zonu (Fethiye - Çameli - Gölhisar - Burdur)",
         "type": "STRIKE_SLIP",
-        "zone": "G?ller B?lgesi / Teke Yar?madas?",
+        "zone": "Göller Bölgesi / Teke Yarımadası",
         "certainty": "CERTAIN"
       },
       "geometry": {
@@ -1146,9 +1146,9 @@
       "type": "Feature",
       "id": "bitlis_zagros_bindirme",
       "properties": {
-        "name": "Bitlis - Zagros Bindirme Ku?a?? (Ad?yaman - Ergani - Siirt - ?emdinli)",
+        "name": "Bitlis - Zagros Bindirme Kuşağı (Adıyaman - Ergani - Siirt - Şemdinli)",
         "type": "THRUST",
-        "zone": "G?neydo?u Anadolu S?k??ma Ku?a??",
+        "zone": "Güneydoğu Anadolu Sıkışma Kuşağı",
         "certainty": "CERTAIN"
       },
       "geometry": {

@@ -63,7 +63,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
       return filters.minMagnitude === 3.5 && filters.timeRange === '24h';
     }
     if (type === 'major') {
-      return filters.minMagnitude === 4.5;
+      return filters.minMagnitude === 4.5 && filters.timeRange === '7d';
     }
     if (type === '3d') {
       return filters.timeRange === '3d' && filters.minMagnitude === null;
@@ -90,6 +90,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
         <button
           type="button"
           className={`chip-btn ${isChipActive('all') ? 'active' : ''}`}
+          aria-pressed={isChipActive('all')}
           onClick={() => handleChipClick('all')}
         >
           Tümü (Son 24s)
@@ -97,6 +98,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
         <button
           type="button"
           className={`chip-btn ${isChipActive('felt') ? 'active' : ''}`}
+          aria-pressed={isChipActive('felt')}
           onClick={() => handleChipClick('felt')}
         >
           Hissedilenler (M ≥ 3.5)
@@ -104,6 +106,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
         <button
           type="button"
           className={`chip-btn ${isChipActive('major') ? 'active' : ''}`}
+          aria-pressed={isChipActive('major')}
           onClick={() => handleChipClick('major')}
         >
           Belirgin (M ≥ 4.5)
@@ -111,6 +114,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
         <button
           type="button"
           className={`chip-btn ${isChipActive('3d') ? 'active' : ''}`}
+          aria-pressed={isChipActive('3d')}
           onClick={() => handleChipClick('3d')}
         >
           Son 3 Gün
@@ -124,7 +128,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
             id="time-range-select"
             className="filter-select"
             value={filters.timeRange}
-            onChange={(e) => onChange({ timeRange: e.target.value as any })}
+            onChange={(e) => onChange({ timeRange: e.target.value as FilterParams['timeRange'] })}
           >
             <option value="24h">Son 24 Saat</option>
             <option value="3d">Son 3 Gün</option>
@@ -160,9 +164,9 @@ export const FilterBar: React.FC<FilterBarProps> = ({
             id="source-select"
             className="filter-select"
             value={filters.source || 'ALL'}
-            onChange={(e) => onChange({ source: e.target.value as any })}
+            onChange={(e) => onChange({ source: e.target.value as FilterParams['source'] })}
           >
-            <option value="ALL">Tümü (AFAD & Kandilli)</option>
+            <option value="ALL">Tümü (AFAD &amp; Kandilli)</option>
             <option value="AFAD">Yalnızca AFAD</option>
             <option value="KOERI">Yalnızca Kandilli</option>
           </select>
@@ -201,38 +205,38 @@ export const FilterBar: React.FC<FilterBarProps> = ({
           </div>
         </div>
 
-      <div className="filter-group">
-        <label htmlFor="sort-select" className="filter-label">Sıralama</label>
-        <select
-          id="sort-select"
-          className="filter-select"
-          value={filters.sortBy}
-          onChange={(e) => onChange({ sortBy: e.target.value as any })}
-        >
-          <option value="occurredAt:desc">En Yeni Olaylar</option>
-          <option value="magnitude:desc">En Büyük Olaylar</option>
-        </select>
-      </div>
+        <div className="filter-group">
+          <label htmlFor="sort-select" className="filter-label">Sıralama</label>
+          <select
+            id="sort-select"
+            className="filter-select"
+            value={filters.sortBy}
+            onChange={(e) => onChange({ sortBy: e.target.value as FilterParams['sortBy'] })}
+          >
+            <option value="occurredAt:desc">En Yeni Olaylar</option>
+            <option value="magnitude:desc">En Büyük Olaylar</option>
+          </select>
+        </div>
 
-      <div className="filter-meta">
-        <span className="count-badge" aria-live="polite">
-          {totalCount > itemsCount ? (
-            <>
-              <strong>{itemsCount} / {totalCount}</strong> deprem listelendi
-            </>
-          ) : (
-            <>
-              <strong>{totalCount}</strong> deprem listelendi
-            </>
+        <div className="filter-meta">
+          <span className="count-badge tabular-nums" aria-live="polite">
+            {totalCount > itemsCount ? (
+              <>
+                <strong>{itemsCount} / {totalCount}</strong> deprem listelendi
+              </>
+            ) : (
+              <>
+                <strong>{totalCount}</strong> deprem listelendi
+              </>
+            )}
+          </span>
+          {(filters.minMagnitude !== null || filters.place !== '' || filters.timeRange !== '24h' || (filters.source && filters.source !== 'ALL') || filters.sortBy !== 'occurredAt:desc') && (
+            <button type="button" className="btn-reset" onClick={onReset} title="Filtreleri Temizle" aria-label="Filtreleri Temizle">
+              ✕ Temizle
+            </button>
           )}
-        </span>
-        {(filters.minMagnitude !== null || filters.place !== '' || filters.timeRange !== '24h' || (filters.source && filters.source !== 'ALL') || filters.sortBy !== 'occurredAt:desc') && (
-          <button type="button" className="btn-reset" onClick={onReset} title="Filtreleri Temizle" aria-label="Filtreleri Temizle">
-            ✕ Temizle
-          </button>
-        )}
+        </div>
       </div>
     </div>
-  </div>
-);
+  );
 };

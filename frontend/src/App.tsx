@@ -4,6 +4,11 @@ import { FilterBar } from './components/FilterBar';
 import { EarthquakeList } from './components/EarthquakeList';
 import { IconMap, IconList, IconWifiOff, IconAlertTriangle } from './components/Icons';
 import { AiSummarySnippet } from './components/AiSummarySnippet';
+import { findProvinceBySlug, findProvinceByName, type ProvinceData } from './data/provinces';
+import { useSeo } from './hooks/useSeo';
+import type { EarthquakeItem, FilterParams, Freshness, PageInfo, EarthquakeDetail } from './types/earthquake';
+import { fetchEarthquakes, fetchEarthquakeDetail, computeTimeWindow, type TimeWindow } from './services/api';
+import './App.css';
 
 const EarthquakeMap = lazy(() =>
   import('./components/EarthquakeMap').then((m) => ({ default: m.EarthquakeMap }))
@@ -14,11 +19,11 @@ const EarthquakeDetailModal = lazy(() =>
 const InfoModal = lazy(() =>
   import('./components/InfoModal').then((m) => ({ default: m.InfoModal }))
 );
-import { findProvinceBySlug, findProvinceByName, type ProvinceData } from './data/provinces';
-import { useSeo } from './hooks/useSeo';
-import type { EarthquakeItem, FilterParams, Freshness, PageInfo, EarthquakeDetail } from './types/earthquake';
-import { fetchEarthquakes, fetchEarthquakeDetail, computeTimeWindow, type TimeWindow } from './services/api';
-import './App.css';
+
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+}
 
 const defaultFilters: FilterParams = {
   timeRange: '24h',
@@ -27,15 +32,40 @@ const defaultFilters: FilterParams = {
   sortBy: 'occurredAt:desc'
 };
 
+const VISIBILITY_REFRESH_COOLDOWN_MS = 30_000;
+
 const getInitialProvince = (): ProvinceData | null => {
   if (typeof window === 'undefined') return null;
   const path = window.location.pathname;
-  const match = path.match(/^\/son-depremler\/([a-z0-9-]+)/i);
+  const match = path.match(/^\/son-depremler\/([a-z0-9-]+)\/?$/i);
   if (match) {
     return findProvinceBySlug(match[1]) || null;
   }
   return null;
 };
+
+const getInitialEventId = (): string | null => {
+  if (typeof window === 'undefined') return null;
+  const pathMatch = window.location.pathname.match(/^\/deprem\/([^/]+)\/?$/i);
+  if (pathMatch) {
+    try {
+      return decodeURIComponent(pathMatch[1]);
+    } catch {
+      return pathMatch[1];
+    }
+  }
+  const params = new URLSearchParams(window.location.search);
+  return params.get('event');
+};
+
+const getFilterCacheKey = (f: FilterParams): string =>
+  JSON.stringify({
+    t: f.timeRange,
+    m: f.minMagnitude ?? null,
+    p: (f.place ?? '').trim().toLowerCase(),
+    s: f.source || 'ALL',
+    o: f.sortBy
+  });
 
 export function App() {
   const [activeProvince, setActiveProvince] = useState<ProvinceData | null>(getInitialProvince);
@@ -52,14 +82,28 @@ export function App() {
   const [loading, setLoading] = useState<boolean>(true);
   const [loadingMore, setLoadingMore] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
+  const [deepLinkNotice, setDeepLinkNotice] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<'map' | 'list'>('map');
   const [isOnline, setIsOnline] = useState<boolean>(typeof navigator !== 'undefined' ? navigator.onLine : true);
-  const [installPrompt, setInstallPrompt] = useState<any>(null);
+  const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
 
   const abortControllerRef = useRef<AbortController | null>(null);
+  const loadMoreAbortRef = useRef<AbortController | null>(null);
+  const deepLinkAbortRef = useRef<AbortController | null>(null);
   const activeRequestIdRef = useRef<number>(0);
   const deepLinkedItemRef = useRef<EarthquakeItem | null>(null);
   const currentTimeWindowRef = useRef<TimeWindow>(computeTimeWindow(defaultFilters.timeRange));
+  const itemsRef = useRef<EarthquakeItem[]>(items);
+  const isOnlineRef = useRef<boolean>(isOnline);
+  const lastRefreshAtRef = useRef<number>(0);
+
+  useEffect(() => {
+    itemsRef.current = items;
+  }, [items]);
+
+  useEffect(() => {
+    isOnlineRef.current = isOnline;
+  }, [isOnline]);
 
   // Monitor network online/offline status
   useEffect(() => {
@@ -79,7 +123,7 @@ export function App() {
   useEffect(() => {
     const handleBeforeInstall = (e: Event) => {
       e.preventDefault();
-      setInstallPrompt(e);
+      setInstallPrompt(e as BeforeInstallPromptEvent);
     };
 
     const handleAppInstalled = () => {
@@ -95,9 +139,9 @@ export function App() {
     };
   }, []);
 
-  const handleInstallApp = async () => {
+  const handleInstallApp = useCallback(async () => {
     if (!installPrompt) return;
-    installPrompt.prompt();
+    await installPrompt.prompt();
     try {
       const choice = await installPrompt.userChoice;
       if (choice && choice.outcome === 'accepted') {
@@ -106,126 +150,157 @@ export function App() {
     } catch (err) {
       console.warn('Uygulama yükleme isteği tamamlanamadı:', err);
     }
-  };
+  }, [installPrompt]);
 
-  // Deep-link initial check: if URL contains ?event=<id>, fetch its details immediately
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const eventId = params.get('event');
-    if (!eventId) return;
+  const loadDeepLinkedEvent = useCallback((eventId: string) => {
+    deepLinkAbortRef.current?.abort();
+    const controller = new AbortController();
+    deepLinkAbortRef.current = controller;
 
-    fetchEarthquakeDetail(eventId)
+    fetchEarthquakeDetail(eventId, controller.signal)
       .then((res: EarthquakeDetail) => {
+        if (controller.signal.aborted) return;
         deepLinkedItemRef.current = res.current;
-        setItems(prev => (prev.some(it => it.id === res.current.id) ? prev : [res.current, ...prev]));
+        setDeepLinkNotice(null);
+        setItems((prev) => (prev.some((it) => it.id === res.current.id) ? prev : [res.current, ...prev]));
         setSelectedItem(res.current);
         setModalItem(res.current);
       })
-      .catch((err: any) => {
-        console.warn('Derin bağlantı deprem verisi alınamadı:', err);
+      .catch((err: unknown) => {
+        if (err instanceof Error && err.name === 'AbortError') return;
+        setDeepLinkNotice('Paylaşılan deprem kaydı bulunamadı veya arşiv süresi dolmuş olabilir.');
       });
   }, []);
+
+  // Deep-link initial check: supports both /deprem/:id and ?event=<id>
+  useEffect(() => {
+    const eventId = getInitialEventId();
+    if (!eventId) return;
+    loadDeepLinkedEvent(eventId);
+    return () => {
+      deepLinkAbortRef.current?.abort();
+    };
+  }, [loadDeepLinkedEvent]);
 
   // Listen to browser Back/Forward (popstate)
   useEffect(() => {
     const handlePopState = () => {
       const prov = getInitialProvince();
       setActiveProvince(prov);
+      const path = window.location.pathname;
       if (prov) {
-        setFilters(prev => ({ ...prev, place: prov.name }));
-      } else if (typeof window !== 'undefined' && window.location.pathname === '/') {
-        setFilters(prev => ({ ...prev, place: '' }));
+        setFilters((prev) => (prev.place === prov.name ? prev : { ...prev, place: prov.name }));
+      } else if (path === '/' || path === '/son-depremler' || path === '/son-depremler/') {
+        setFilters((prev) => (prev.place === '' ? prev : { ...prev, place: '' }));
       }
 
-      const params = new URLSearchParams(window.location.search);
-      const eventId = params.get('event');
+      const eventId = getInitialEventId();
       if (!eventId) {
+        deepLinkAbortRef.current?.abort();
+        deepLinkedItemRef.current = null;
         setModalItem(null);
+        setDeepLinkNotice(null);
       } else {
-        const found = items.find(it => it.id === eventId);
+        const found = itemsRef.current.find((it) => it.id === eventId);
         if (found) {
           setSelectedItem(found);
           setModalItem(found);
+          setDeepLinkNotice(null);
         } else {
-          fetchEarthquakeDetail(eventId)
-            .then((res: EarthquakeDetail) => {
-              deepLinkedItemRef.current = res.current;
-              setItems(prev => (prev.some(it => it.id === res.current.id) ? prev : [res.current, ...prev]));
-              setSelectedItem(res.current);
-              setModalItem(res.current);
-            })
-            .catch(() => {});
+          setDeepLinkNotice(null);
+          loadDeepLinkedEvent(eventId);
         }
       }
     };
 
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
-  }, [items]);
+  }, [loadDeepLinkedEvent]);
 
   const [prevFilters, setPrevFilters] = useState(filters);
   if (filters !== prevFilters) {
     setPrevFilters(filters);
     setLoading(true);
+    setLoadingMore(false);
     setError(null);
   }
 
   const [refreshTrigger, setRefreshTrigger] = useState<number>(0);
 
   const refreshData = useCallback(() => {
+    lastRefreshAtRef.current = Date.now();
     setLoading(true);
-    setRefreshTrigger(prev => prev + 1);
+    setLoadingMore(false);
+    setError(null);
+    setRefreshTrigger((prev) => prev + 1);
   }, []);
 
   // Fetch first page whenever filters or refresh trigger change
   useEffect(() => {
     let ignore = false;
     abortControllerRef.current?.abort();
+    loadMoreAbortRef.current?.abort();
+
     const controller = new AbortController();
     abortControllerRef.current = controller;
     const requestId = ++activeRequestIdRef.current;
 
     const timeWindow = computeTimeWindow(filters.timeRange);
     currentTimeWindowRef.current = timeWindow;
+    const filterKey = getFilterCacheKey(filters);
+    lastRefreshAtRef.current = Date.now();
 
     fetchEarthquakes(filters, 0, timeWindow, controller.signal)
-      .then(response => {
+      .then((response) => {
         if (ignore || requestId !== activeRequestIdRef.current) return;
         const loadedItems = [...response.items];
-        if (deepLinkedItemRef.current && !loadedItems.some(it => it.id === deepLinkedItemRef.current!.id)) {
+        if (deepLinkedItemRef.current && !loadedItems.some((it) => it.id === deepLinkedItemRef.current!.id)) {
           loadedItems.unshift(deepLinkedItemRef.current);
         }
         setItems(loadedItems);
         setPageInfo(response.page);
         setFreshness(response.freshness);
+        setError(null);
 
         try {
-          localStorage.setItem('deprem_last_snapshot', JSON.stringify({
-            items: loadedItems.slice(0, 50),
-            page: response.page,
-            freshness: response.freshness,
-            timestamp: Date.now()
-          }));
+          localStorage.setItem(
+            'deprem_last_snapshot',
+            JSON.stringify({
+              filterKey,
+              items: loadedItems.slice(0, 50),
+              page: response.page,
+              freshness: response.freshness,
+              timestamp: Date.now()
+            })
+          );
         } catch {
-          // ignore
+          // Ignore storage quota / privacy mode errors
         }
       })
-      .catch((err: any) => {
-        if (ignore || err.name === 'AbortError') return;
+      .catch((err: unknown) => {
+        if (ignore || (err instanceof Error && err.name === 'AbortError')) return;
         if (requestId === activeRequestIdRef.current) {
-          setError(err.message || 'Veriler alınamadı');
+          const message = err instanceof Error ? err.message : 'Veriler alınamadı';
+          setError(message);
           try {
             const cached = localStorage.getItem('deprem_last_snapshot');
             if (cached) {
-              const parsed = JSON.parse(cached);
-              if (parsed.items && parsed.items.length > 0) {
+              const parsed = JSON.parse(cached) as {
+                filterKey?: string;
+                items?: EarthquakeItem[];
+                page?: PageInfo;
+                freshness?: Freshness;
+              };
+              if (parsed.filterKey === filterKey && parsed.items && parsed.items.length > 0) {
                 setItems(parsed.items);
-                setPageInfo(parsed.page);
-                setFreshness(parsed.freshness);
+                if (parsed.page) setPageInfo(parsed.page);
+                if (parsed.freshness) {
+                  setFreshness({ ...parsed.freshness, status: 'stale' });
+                }
               }
             }
           } catch {
-            // ignore
+            // Ignore corrupted cache
           }
         }
       })
@@ -241,16 +316,20 @@ export function App() {
     };
   }, [filters, refreshTrigger]);
 
-  // Periodic 5-minute auto-refresh (only when tab is visible)
+  // Periodic 5-minute auto-refresh (only when tab is visible and online, with cooldown)
   useEffect(() => {
     const interval = setInterval(() => {
-      if (document.visibilityState === 'visible') {
+      if (document.visibilityState === 'visible' && isOnlineRef.current) {
         refreshData();
       }
     }, 5 * 60 * 1000);
 
     const handleVisibilityChange = () => {
-      if (document.visibilityState === 'visible') {
+      if (
+        document.visibilityState === 'visible' &&
+        isOnlineRef.current &&
+        Date.now() - lastRefreshAtRef.current >= VISIBILITY_REFRESH_COOLDOWN_MS
+      ) {
         refreshData();
       }
     };
@@ -263,92 +342,133 @@ export function App() {
     };
   }, [refreshData]);
 
-  const handleLoadMore = async () => {
+  // Cancel any in-flight load-more request on unmount
+  useEffect(() => {
+    return () => {
+      loadMoreAbortRef.current?.abort();
+    };
+  }, []);
+
+  const handleLoadMore = useCallback(async () => {
     if (!pageInfo || loadingMore) return;
     const nextPage = pageInfo.currentPage + 1;
     if (nextPage >= pageInfo.totalPages) return;
 
+    loadMoreAbortRef.current?.abort();
+    const controller = new AbortController();
+    loadMoreAbortRef.current = controller;
+
     setLoadingMore(true);
     const requestId = activeRequestIdRef.current;
     try {
-      const response = await fetchEarthquakes(filters, nextPage, currentTimeWindowRef.current);
-      if (requestId === activeRequestIdRef.current) {
-        setItems(prev => [...prev, ...response.items]);
+      const response = await fetchEarthquakes(filters, nextPage, currentTimeWindowRef.current, controller.signal);
+      if (requestId === activeRequestIdRef.current && !controller.signal.aborted) {
+        setItems((prev) => {
+          const existingIds = new Set(prev.map((it) => it.id));
+          const freshItems = response.items.filter((it) => !existingIds.has(it.id));
+          return [...prev, ...freshItems];
+        });
         setPageInfo(response.page);
         setFreshness(response.freshness);
       }
-    } catch (err: any) {
-      console.error('Daha fazla veri yüklenemedi:', err);
+    } catch (err: unknown) {
+      if (err instanceof Error && err.name === 'AbortError') return;
+      if (requestId === activeRequestIdRef.current) {
+        const message = err instanceof Error ? err.message : 'Daha fazla kayıt yüklenemedi';
+        setError(message);
+      }
     } finally {
       if (requestId === activeRequestIdRef.current) {
         setLoadingMore(false);
       }
     }
-  };
+  }, [filters, loadingMore, pageInfo]);
 
-  const handleFilterChange = (updated: Partial<FilterParams>) => {
+  const handleFilterChange = useCallback((updated: Partial<FilterParams>) => {
+    deepLinkedItemRef.current = null;
     if (updated.place !== undefined) {
-      if (updated.place.trim() === '') {
+      const trimmed = updated.place.trim();
+      setSelectedItem(null);
+      if (trimmed === '') {
         setActiveProvince(null);
         if (typeof window !== 'undefined' && window.location.pathname.startsWith('/son-depremler')) {
           window.history.pushState({}, '', '/');
         }
       } else {
-        const matched = findProvinceByName(updated.place);
+        const matched = findProvinceByName(trimmed);
         setActiveProvince(matched || null);
-        if (matched && typeof window !== 'undefined') {
-          const newPath = `/son-depremler/${matched.slug}`;
-          if (window.location.pathname !== newPath) {
-            window.history.pushState({}, '', newPath);
+        if (typeof window !== 'undefined') {
+          if (matched) {
+            const newPath = `/son-depremler/${matched.slug}`;
+            if (window.location.pathname !== newPath) {
+              window.history.pushState({}, '', newPath);
+            }
+          } else if (window.location.pathname.startsWith('/son-depremler')) {
+            window.history.pushState({}, '', '/');
           }
         }
       }
     }
-    setFilters(prev => ({ ...prev, ...updated }));
-  };
+    setFilters((prev) => ({ ...prev, ...updated }));
+  }, []);
 
-  const handleFilterReset = () => {
+  const handleFilterReset = useCallback(() => {
+    deepLinkedItemRef.current = null;
+    setSelectedItem(null);
     setFilters(defaultFilters);
     setActiveProvince(null);
     if (typeof window !== 'undefined' && window.location.pathname.startsWith('/son-depremler')) {
       window.history.pushState({}, '', '/');
     }
-  };
+  }, []);
 
-  const handleSelectItem = (item: EarthquakeItem) => {
+  const handleSelectItem = useCallback((item: EarthquakeItem) => {
     setSelectedItem(item);
     if (typeof window !== 'undefined' && window.innerWidth <= 900) {
       setActiveTab('map');
     }
-  };
+  }, []);
 
-  const handleOpenDetail = (item: EarthquakeItem) => {
+  const handleOpenDetail = useCallback((item: EarthquakeItem) => {
     setSelectedItem(item);
     setModalItem(item);
+    setDeepLinkNotice(null);
     const url = new URL(window.location.href);
-    if (url.searchParams.get('event') !== item.id) {
+    if (url.searchParams.get('event') !== item.id && !url.pathname.startsWith('/deprem/')) {
       url.searchParams.set('event', item.id);
-      window.history.pushState({ eventId: item.id }, '', url.toString());
+      window.history.pushState({ modal: true, eventId: item.id }, '', url.toString());
     }
-  };
+  }, []);
 
-  const handleCloseModal = () => {
+  const handleCloseModal = useCallback(() => {
+    deepLinkedItemRef.current = null;
     setModalItem(null);
+
+    if (typeof window === 'undefined') return;
+    const state = window.history.state as { modal?: boolean } | null;
+    if (state?.modal) {
+      window.history.back();
+      return;
+    }
+
     const url = new URL(window.location.href);
-    if (url.searchParams.has('event')) {
+    if (url.pathname.startsWith('/deprem/')) {
+      window.history.replaceState({}, '', '/');
+    } else if (url.searchParams.has('event')) {
       url.searchParams.delete('event');
       window.history.replaceState({}, '', url.toString());
     }
-  };
+  }, []);
+
+  const handleOpenInfo = useCallback(() => setInfoModalOpen(true), []);
+  const handleCloseInfo = useCallback(() => setInfoModalOpen(false), []);
 
   const totalCount = pageInfo ? pageInfo.totalElements : items.length;
   const hasMore = pageInfo ? items.length < pageInfo.totalElements : false;
 
   useSeo({
     provinceName: activeProvince?.name,
-    activeItem: selectedItem,
-    totalCount,
-    latestItem: items[0]
+    activeItem: selectedItem
   });
 
   return (
@@ -359,7 +479,7 @@ export function App() {
         totalCount={totalCount}
         loading={loading}
         onRefresh={refreshData}
-        onOpenInfo={() => setInfoModalOpen(true)}
+        onOpenInfo={handleOpenInfo}
         isOnline={isOnline}
         isInstallable={!!installPrompt}
         onInstall={handleInstallApp}
@@ -380,11 +500,19 @@ export function App() {
         totalCount={totalCount}
       />
 
+      {deepLinkNotice && (
+        <div className="global-error-banner" role="status">
+          <span className="error-icon"><IconAlertTriangle size={16} /></span>
+          <span>{deepLinkNotice}</span>
+          <button type="button" className="btn-error-retry" onClick={() => setDeepLinkNotice(null)}>Kapat</button>
+        </div>
+      )}
+
       {error && (
         <div className="global-error-banner" role="alert">
           <span className="error-icon"><IconAlertTriangle size={16} /></span>
           <span><strong>Bağlantı Sorunu:</strong> {error}. Lütfen internet bağlantınızı kontrol edip tekrar deneyin.</span>
-          <button className="btn-error-retry" onClick={refreshData}>Tekrar Dene</button>
+          <button type="button" className="btn-error-retry" onClick={refreshData}>Tekrar Dene</button>
         </div>
       )}
 
@@ -408,7 +536,7 @@ export function App() {
           className={`tab-btn ${activeTab === 'list' ? 'active' : ''}`}
           onClick={() => setActiveTab('list')}
         >
-          <IconList size={16} /> Olay Listesi ({totalCount > items.length ? `${items.length} / ${totalCount}` : items.length})
+          <IconList size={16} /> Olay Listesi (<span className="tabular-nums">{totalCount > items.length ? `${items.length} / ${totalCount}` : items.length}</span>)
         </button>
       </div>
 
@@ -430,8 +558,8 @@ export function App() {
             </button>
           )}
           <Suspense fallback={
-            <div className="map-loading-placeholder" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', height: '100%', minHeight: '350px', color: '#94a3b8' }}>
-              <div className="loader-spinner" style={{ marginBottom: '12px' }} />
+            <div className="map-loading-placeholder">
+              <div className="loader-spinner" />
               <p>Harita bileşeni yükleniyor...</p>
             </div>
           }>
@@ -488,7 +616,7 @@ export function App() {
         <Suspense fallback={null}>
           <InfoModal
             isOpen={infoModalOpen}
-            onClose={() => setInfoModalOpen(false)}
+            onClose={handleCloseInfo}
           />
         </Suspense>
       )}

@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import type { EarthquakeItem } from '../types/earthquake';
 import { parseItemLocation } from '../utils/locationHelper';
+import { formatDepth, formatMagnitudeCompact, formatMagnitudeWithScale } from '../utils/formatters';
 import { findProvinceByName } from '../data/provinces';
 
 const FAQ_PAGE_SCHEMA = {
@@ -11,7 +12,7 @@ const FAQ_PAGE_SCHEMA = {
       name: 'Türkiye Deprem Haritası verileri nereden alınmaktadır?',
       acceptedAnswer: {
         '@type': 'Answer',
-        text: 'Haritada sunulan tüm sarsıntı verileri, T.C. İçişleri Bakanlığı Afet ve Acil Durum Yönetimi Başkanlığı (AFAD) Deprem Dairesi Başkanlığı açık servislerinden otomatik olarak çekilmektedir.'
+        text: 'Haritada sunulan sarsıntı verileri, T.C. İçişleri Bakanlığı Afet ve Acil Durum Yönetimi Başkanlığı (AFAD) Deprem Dairesi ve Boğaziçi Üniversitesi Kandilli Rasathanesi (KOERI-BDTİM) kamuya açık bültenlerinden otomatik olarak derlenmektedir.'
       }
     },
     {
@@ -52,11 +53,9 @@ const FAQ_PAGE_SCHEMA = {
 interface UseSeoOptions {
   provinceName?: string | null;
   activeItem?: EarthquakeItem | null;
-  totalCount?: number;
-  latestItem?: EarthquakeItem | null;
 }
 
-export function useSeo({ provinceName, activeItem, totalCount, latestItem }: UseSeoOptions) {
+export function useSeo({ provinceName, activeItem }: UseSeoOptions) {
   useEffect(() => {
     const origin = window.location.origin;
     const matchedProvince = provinceName ? findProvinceByName(provinceName) : null;
@@ -72,11 +71,11 @@ export function useSeo({ provinceName, activeItem, totalCount, latestItem }: Use
 
     if (activeItem) {
       const loc = parseItemLocation(activeItem);
-      const magVal = activeItem.magnitude?.value !== null && activeItem.magnitude?.value !== undefined
-        ? `M${activeItem.magnitude.value}`
-        : 'Deprem';
-      pageTitle = `${magVal} - ${loc.displayTitle} Depremi | Türkiye Deprem İzleme`;
-      metaDescription = `${loc.displayTitle} bölgesinde gerçekleşen ${magVal} büyüklüğündeki depremin koordinatları, odak derinliği (${activeItem.depthKm ?? '-'} km) ve sismik verileri.`;
+      const magCompact = formatMagnitudeCompact(activeItem.magnitude);
+      const magWithScale = formatMagnitudeWithScale(activeItem.magnitude);
+      const depthText = formatDepth(activeItem.depthKm);
+      pageTitle = `${magCompact} - ${loc.displayTitle} Depremi | Türkiye Deprem İzleme`;
+      metaDescription = `${loc.displayTitle} bölgesinde gerçekleşen ${magWithScale} büyüklüğündeki depremin koordinatları, odak derinliği (${depthText}) ve sismik verileri.`;
     } else if (provinceName) {
       pageTitle = `${provinceName} Son Depremler - Canlı Deprem Haritası | Türkiye Deprem İzleme`;
       metaDescription = `${provinceName} ve çevresinde meydana gelen güncel sarsıntılar, son deprem listesi ve canlı fay haritası ile anlık güncellenmektedir.`;
@@ -171,9 +170,11 @@ export function useSeo({ provinceName, activeItem, totalCount, latestItem }: Use
     if (activeItem) {
       const loc = parseItemLocation(activeItem);
       const srcName = activeItem.source === 'KOERI' ? 'Kandilli Rasathanesi' : 'AFAD';
+      const magWithScale = formatMagnitudeWithScale(activeItem.magnitude);
+      const depthText = formatDepth(activeItem.depthKm);
       jsonLdGraph.push({
         '@type': 'Event',
-        '@id': `${origin}/?event=${encodeURIComponent(activeItem.id)}`,
+        '@id': `${origin}/deprem/${encodeURIComponent(activeItem.id)}`,
         name: `${loc.displayTitle} Depremi`,
         startDate: activeItem.occurredAt,
         location: {
@@ -185,7 +186,7 @@ export function useSeo({ provinceName, activeItem, totalCount, latestItem }: Use
             longitude: activeItem.longitude
           }
         },
-        description: `${loc.displayTitle} bölgesinde M${activeItem.magnitude?.value ?? '-'} büyüklüğünde, ${activeItem.depthKm ?? '-'} km odak derinliğinde ${srcName} tarafından kaydedilen deprem.`
+        description: `${loc.displayTitle} bölgesinde ${magWithScale} büyüklüğünde, ${depthText} odak derinliğinde ${srcName} tarafından kaydedilen deprem.`
       });
     }
 
@@ -201,5 +202,5 @@ export function useSeo({ provinceName, activeItem, totalCount, latestItem }: Use
       '@context': 'https://schema.org',
       '@graph': jsonLdGraph
     });
-  }, [provinceName, activeItem, totalCount, latestItem]);
+  }, [provinceName, activeItem]);
 }
