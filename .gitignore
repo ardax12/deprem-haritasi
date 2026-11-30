@@ -39,24 +39,30 @@ out/
 ### Frontend & Build ###
 frontend/node_modules/
 frontend/dist/
-graphify-out/
+frontend/dist-ssr/
 
-### Python / Research ###
-research/data/
-research/**/__pycache__/
-*.parquet
-.venv/
+### Local Runtime & Logs ###
+archive/
+*.log
+
+### OS ###
+.DS_Store
+Thumbs.db
 
 ### Secrets & Environment ###
+.env
+.env.*
 *.env
 *.env.*
+!.env.example
 !*.env.example
 *.pem
 *.key
 *.crt
 
-### Local Agent & Tooling Environments ###
+### Local AI / Agent Tooling ###
 .claude/
 .agents/
 .gemini/
-
+.codex/
+AGENTS.md

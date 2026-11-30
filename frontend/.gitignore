@@ -22,3 +22,10 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Local AI / Agent Tooling
+.claude/
+.agents/
+.gemini/
+.codex/
+
