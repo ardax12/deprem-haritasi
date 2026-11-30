@@ -24,7 +24,9 @@ public class StatusController {
     public ResponseEntity<StatusResponseDto> getStatus() {
         StatusResponseDto status = queryService.getStatus();
         return ResponseEntity.ok()
-                .cacheControl(CacheControl.maxAge(30, TimeUnit.SECONDS).cachePublic())
+                .cacheControl(CacheControl.maxAge(30, TimeUnit.SECONDS)
+                        .cachePublic()
+                        .staleWhileRevalidate(60, TimeUnit.SECONDS))
                 .body(status);
     }
 }

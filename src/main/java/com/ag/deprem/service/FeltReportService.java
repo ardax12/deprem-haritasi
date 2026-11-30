@@ -38,22 +38,37 @@ public class FeltReportService {
     private static final Logger log = LoggerFactory.getLogger(FeltReportService.class);
     private static final long MAX_HOURS_TO_REPORT = 48L;
 
+    private static final String DEFAULT_SALT = "deprem-felt-salt-2026";
+
     private final FeltReportRepository feltReportRepository;
     private final SourceReportRepository reportRepository;
     private final SourceReportRevisionRepository revisionRepository;
     private final EventMatchRepository matchRepository;
     private final String ipSalt;
 
+    @org.springframework.beans.factory.annotation.Autowired
     public FeltReportService(FeltReportRepository feltReportRepository,
                              SourceReportRepository reportRepository,
                              SourceReportRevisionRepository revisionRepository,
                              EventMatchRepository matchRepository,
-                             @Value("${app.security.salt:deprem-felt-salt-2026}") String ipSalt) {
+                             @Value("${app.security.salt:deprem-felt-salt-2026}") String ipSalt,
+                             @Value("${spring.datasource.url:jdbc:h2:}") String datasourceUrl) {
         this.feltReportRepository = feltReportRepository;
         this.reportRepository = reportRepository;
         this.revisionRepository = revisionRepository;
         this.matchRepository = matchRepository;
-        this.ipSalt = ipSalt;
+        this.ipSalt = (ipSalt != null && !ipSalt.isBlank()) ? ipSalt : DEFAULT_SALT;
+        if (DEFAULT_SALT.equals(this.ipSalt) && datasourceUrl != null && !datasourceUrl.startsWith("jdbc:h2:")) {
+            log.warn("SECURITY WARNING: APP_SECURITY_SALT is using the built-in default value on a non-H2 database! Set a strong random APP_SECURITY_SALT in production.");
+        }
+    }
+
+    public FeltReportService(FeltReportRepository feltReportRepository,
+                             SourceReportRepository reportRepository,
+                             SourceReportRevisionRepository revisionRepository,
+                             EventMatchRepository matchRepository,
+                             String ipSalt) {
+        this(feltReportRepository, reportRepository, revisionRepository, matchRepository, ipSalt, "jdbc:h2:mem:test");
     }
 
     @Transactional
@@ -260,19 +275,17 @@ public class FeltReportService {
     }
 
     private String hashClientIp(String ip) {
-        String input = (ip != null ? ip.trim() : "unknown") + ":" + ipSalt;
+        String normalizedIp = (ip != null && !ip.isBlank()) ? ip.trim() : "unknown";
         try {
-            MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            byte[] hash = digest.digest(input.getBytes(StandardCharsets.UTF_8));
-            StringBuilder hexString = new StringBuilder();
-            for (byte b : hash) {
-                String hex = Integer.toHexString(0xff & b);
-                if (hex.length() == 1) hexString.append('0');
-                hexString.append(hex);
-            }
-            return hexString.toString();
-        } catch (NoSuchAlgorithmException e) {
-            throw new RuntimeException("SHA-256 algorithm not available", e);
+            javax.crypto.Mac mac = javax.crypto.Mac.getInstance("HmacSHA256");
+            javax.crypto.spec.SecretKeySpec keySpec = new javax.crypto.spec.SecretKeySpec(
+                    ipSalt.getBytes(StandardCharsets.UTF_8), "HmacSHA256"
+            );
+            mac.init(keySpec);
+            byte[] hash = mac.doFinal(normalizedIp.getBytes(StandardCharsets.UTF_8));
+            return java.util.HexFormat.of().formatHex(hash);
+        } catch (java.security.GeneralSecurityException e) {
+            throw new IllegalStateException("HmacSHA256 algorithm not available", e);
         }
     }
 

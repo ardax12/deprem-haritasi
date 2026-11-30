@@ -138,36 +138,122 @@ public class KoeriDataNormalizer {
         }
     }
 
+    private static final java.util.Map<String, String> FOREIGN_COUNTRY_TOKENS = java.util.Map.ofEntries(
+            java.util.Map.entry("YUNANISTAN", "Yunanistan"),
+            java.util.Map.entry("GREECE", "Yunanistan"),
+            java.util.Map.entry("BULGARISTAN", "Bulgaristan"),
+            java.util.Map.entry("BULGARIA", "Bulgaristan"),
+            java.util.Map.entry("IRAN", "İran"),
+            java.util.Map.entry("IRAK", "Irak"),
+            java.util.Map.entry("IRAQ", "Irak"),
+            java.util.Map.entry("SURIYE", "Suriye"),
+            java.util.Map.entry("SYRIA", "Suriye"),
+            java.util.Map.entry("ERMENISTAN", "Ermenistan"),
+            java.util.Map.entry("ARMENIA", "Ermenistan"),
+            java.util.Map.entry("GURCISTAN", "Gürcistan"),
+            java.util.Map.entry("GEORGIA", "Gürcistan"),
+            java.util.Map.entry("AZERBAYCAN", "Azerbaycan"),
+            java.util.Map.entry("AZERBAIJAN", "Azerbaycan"),
+            java.util.Map.entry("KIBRIS", "Kıbrıs"),
+            java.util.Map.entry("CYPRUS", "Kıbrıs"),
+            java.util.Map.entry("ROMANYA", "Romanya"),
+            java.util.Map.entry("ARNAVUTLUK", "Arnavutluk"),
+            java.util.Map.entry("MAKEDONYA", "Kuzey Makedonya"),
+            java.util.Map.entry("MISIR", "Mısır"),
+            java.util.Map.entry("LUBNAN", "Lübnan"),
+            java.util.Map.entry("ISRAIL", "İsrail"),
+            java.util.Map.entry("ITALYA", "İtalya")
+    );
+
+    private static final java.util.List<String> OFFSHORE_BASIN_TOKENS = java.util.List.of(
+            "EGE DENIZI", "AKDENIZ", "KARADENIZ", "MARMARA DENIZI",
+            "GIRIT", "ONIKI ADALAR", "RODOS", "MIDILLI", "SAKIZ ADASI",
+            "SISAM ADASI", "ISTANKOY", "KERPE ADASI", "KIBRIS ACIKLARI"
+    );
+
     private void parseLocationDetails(String loc, NormalizedReportDto dto) {
         if (loc == null || loc.isBlank()) {
-            dto.setCountry("Türkiye");
+            dto.setCountry(null);
             return;
         }
+
+        String asciiUpperFull = foldAsciiUpper(loc);
+        String detectedForeign = detectForeignCountry(asciiUpperFull);
 
         Matcher matcher = PAREN_PROVINCE_PATTERN.matcher(loc);
         if (matcher.matches()) {
             String leftPart = matcher.group(1).trim();
-            String provincePart = matcher.group(2).trim();
+            String parenPart = matcher.group(2).trim();
+            String parenAscii = foldAsciiUpper(parenPart);
 
-            dto.setProvince(provincePart);
+            String parenForeign = detectForeignCountry(parenAscii);
+            boolean parenIsSea = isOffshoreBasin(parenAscii);
 
-            // Check if leftPart contains hyphen like "BOZCALAR-CUKUROVA"
-            if (leftPart.contains("-")) {
-                String[] segments = leftPart.split("-");
-                if (segments.length >= 2) {
-                    dto.setNeighborhood(segments[0].trim());
-                    dto.setDistrict(segments[segments.length - 1].trim());
+            if (parenForeign != null) {
+                dto.setCountry(parenForeign);
+                dto.setDistrict(leftPart);
+            } else if (parenIsSea || detectedForeign != null) {
+                dto.setCountry(detectedForeign);
+                dto.setDistrict(leftPart);
+            } else {
+                dto.setProvince(parenPart);
+                if (leftPart.contains("-")) {
+                    String[] segments = leftPart.split("-");
+                    if (segments.length >= 2) {
+                        dto.setNeighborhood(segments[0].trim());
+                        dto.setDistrict(segments[segments.length - 1].trim());
+                    } else {
+                        dto.setDistrict(leftPart);
+                    }
                 } else {
                     dto.setDistrict(leftPart);
                 }
-            } else {
-                dto.setDistrict(leftPart);
+                dto.setCountry("Türkiye");
             }
         } else {
             dto.setDistrict(loc);
+            if (detectedForeign != null) {
+                dto.setCountry(detectedForeign);
+            } else if (isOffshoreBasin(asciiUpperFull)) {
+                dto.setCountry(null);
+            } else {
+                dto.setCountry("Türkiye");
+            }
         }
+    }
 
-        dto.setCountry("Türkiye");
+    private String detectForeignCountry(String asciiUpper) {
+        for (java.util.Map.Entry<String, String> entry : FOREIGN_COUNTRY_TOKENS.entrySet()) {
+            if (asciiUpper.contains(entry.getKey())) {
+                return entry.getValue();
+            }
+        }
+        return null;
+    }
+
+    private boolean isOffshoreBasin(String asciiUpper) {
+        for (String token : OFFSHORE_BASIN_TOKENS) {
+            if (asciiUpper.contains(token)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private String foldAsciiUpper(String text) {
+        return text.replace('İ', 'I')
+                .replace('ı', 'I')
+                .replace('Ş', 'S')
+                .replace('ş', 'S')
+                .replace('Ğ', 'G')
+                .replace('ğ', 'G')
+                .replace('Ü', 'U')
+                .replace('ü', 'U')
+                .replace('Ö', 'O')
+                .replace('ö', 'O')
+                .replace('Ç', 'C')
+                .replace('ç', 'C')
+                .toUpperCase(Locale.ROOT);
     }
 
     private Double parseDouble(String str) {
@@ -201,7 +287,7 @@ public class KoeriDataNormalizer {
     }
 
     public String computeNormalizedHash(NormalizedReportDto dto) {
-        String data = String.format("%s|%s|%s|%s|%s|%s|%s|%s|%s",
+        String data = String.format("%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s",
                 dto.getSourceEventId(),
                 dto.getOccurredAt(),
                 dto.getLatitude(),
@@ -209,6 +295,9 @@ public class KoeriDataNormalizer {
                 dto.getDepthKm(),
                 dto.getMagnitudeValue(),
                 dto.getMagnitudeType(),
+                dto.getMagMd(),
+                dto.getMagMl(),
+                dto.getMagMw(),
                 dto.getLocationText(),
                 dto.getSolutionQuality());
         return sha256Hex(data);

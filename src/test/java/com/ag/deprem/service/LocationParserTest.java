@@ -167,4 +167,42 @@ class LocationParserTest {
         assertEquals("land", info.getEnvironment());
         assertEquals("Çivril (Denizli)", info.getDisplayLocation());
     }
+
+    @Test
+    void parse_landDistrictsWithSeaSubstringsNotMisclassifiedAsOffshore() {
+        LocationInfoDto korfez = parser.parse("Körfez (Kocaeli)", "Kocaeli", "Körfez", "Türkiye");
+        assertFalse(korfez.getIsOffshore());
+        assertEquals("land", korfez.getEnvironment());
+
+        LocationInfoDto akdenizMersin = parser.parse("Akdeniz (Mersin)", "Mersin", "Akdeniz", "Türkiye");
+        assertFalse(akdenizMersin.getIsOffshore());
+        assertEquals("land", akdenizMersin.getEnvironment());
+
+        LocationInfoDto karadenizEregli = parser.parse("Karadeniz Ereğli (Zonguldak)", "Zonguldak", "Ereğli", "Türkiye");
+        assertFalse(karadenizEregli.getIsOffshore());
+        assertEquals("land", karadenizEregli.getEnvironment());
+
+        LocationInfoDto marmaraEreglisi = parser.parse("Marmaraereğlisi (Tekirdağ)", "Tekirdağ", "Marmaraereğlisi", "Türkiye");
+        assertFalse(marmaraEreglisi.getIsOffshore());
+        assertEquals("land", marmaraEreglisi.getEnvironment());
+
+        LocationInfoDto upperDenizli = parser.parse("PAMUKKALE (DENİZLİ)", "DENİZLİ", "PAMUKKALE", "Türkiye");
+        assertFalse(upperDenizli.getIsOffshore());
+        assertEquals("land", upperDenizli.getEnvironment());
+    }
+
+    @Test
+    void parse_uppercaseSeasAndGulfsStillClassifiedAsOffshore() {
+        LocationInfoDto saros = parser.parse("SAROS KÖRFEZİ", null, null, null);
+        assertTrue(saros.getIsOffshore());
+        assertEquals("offshore", saros.getEnvironment());
+
+        LocationInfoDto marmaraSea = parser.parse("MARMARA DENİZİ", null, null, null);
+        assertTrue(marmaraSea.getIsOffshore());
+        assertEquals("offshore", marmaraSea.getEnvironment());
+
+        LocationInfoDto openAkdeniz = parser.parse("AKDENİZ", null, null, null);
+        assertTrue(openAkdeniz.getIsOffshore());
+        assertEquals("offshore", openAkdeniz.getEnvironment());
+    }
 }

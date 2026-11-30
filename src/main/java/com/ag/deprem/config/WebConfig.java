@@ -47,7 +47,10 @@ public class WebConfig implements WebMvcConfigurer {
 
     @Override
     public void addResourceHandlers(org.springframework.web.servlet.config.annotation.ResourceHandlerRegistry registry) {
-        String archiveLocation = java.nio.file.Paths.get(archiveDirectory).toUri().toString();
+        String archiveLocation = java.nio.file.Paths.get(archiveDirectory).toAbsolutePath().normalize().toUri().toString();
+        if (!archiveLocation.endsWith("/")) {
+            archiveLocation = archiveLocation + "/";
+        }
         registry.addResourceHandler("/archive/**")
                 .addResourceLocations(archiveLocation);
     }
@@ -61,7 +64,7 @@ public class WebConfig implements WebMvcConfigurer {
     }
 
     @Bean
-    public FilterRegistrationBean<org.springframework.web.filter.OncePerRequestFilter> contentLanguageHeaderFilter() {
+    public FilterRegistrationBean<org.springframework.web.filter.OncePerRequestFilter> securityAndLocaleHeaderFilter() {
         FilterRegistrationBean<org.springframework.web.filter.OncePerRequestFilter> filterRegistration = new FilterRegistrationBean<>();
         filterRegistration.setFilter(new org.springframework.web.filter.OncePerRequestFilter() {
             @Override
@@ -71,6 +74,10 @@ public class WebConfig implements WebMvcConfigurer {
                     throws jakarta.servlet.ServletException, java.io.IOException {
                 response.setHeader("Content-Language", "tr");
                 response.setLocale(java.util.Locale.forLanguageTag("tr-TR"));
+                response.setHeader("X-Content-Type-Options", "nosniff");
+                response.setHeader("X-Frame-Options", "SAMEORIGIN");
+                response.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+                response.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=(self)");
                 filterChain.doFilter(request, response);
             }
         });

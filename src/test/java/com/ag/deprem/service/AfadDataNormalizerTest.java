@@ -95,4 +95,39 @@ class AfadDataNormalizerTest {
             assertNotEquals(original.getNormalizedHash(), revised.getNormalizedHash());
         }
     }
+
+    @Test
+    void testIsoOffsetTimestampsAndAdminFieldsAffectNormalizedHash() {
+        AfadRawEventDto withZ = new AfadRawEventDto();
+        withZ.setEventId("740001");
+        withZ.setDate("2026-10-12T05:30:00Z");
+        withZ.setLatitude("38.4");
+        withZ.setLongitude("27.1");
+        withZ.setMagnitude("3.1");
+        withZ.setType("ML");
+        withZ.setDepth("10.0");
+        withZ.setLocation("Bornova (İzmir)");
+        withZ.setProvince("İzmir");
+
+        AfadRawEventDto withOffset = new AfadRawEventDto();
+        withOffset.setEventId("740001");
+        withOffset.setDate("2026-10-12T08:30:00+03:00");
+        withOffset.setLatitude("38.4");
+        withOffset.setLongitude("27.1");
+        withOffset.setMagnitude("3.1");
+        withOffset.setType("ML");
+        withOffset.setDepth("10.0");
+        withOffset.setLocation("Bornova (İzmir)");
+        withOffset.setProvince("Manisa");
+
+        NormalizedReportDto dtoZ = normalizer.normalize(withZ);
+        NormalizedReportDto dtoOffset = normalizer.normalize(withOffset);
+
+        assertTrue(dtoZ.isValid());
+        assertTrue(dtoOffset.isValid());
+        assertEquals(Instant.parse("2026-10-12T05:30:00Z"), dtoZ.getOccurredAt());
+        assertEquals(dtoZ.getOccurredAt(), dtoOffset.getOccurredAt());
+        assertNotEquals(dtoZ.getNormalizedHash(), dtoOffset.getNormalizedHash(),
+                "Changing province must change AFAD normalizedHash");
+    }
 }

@@ -138,4 +138,21 @@ class ArchiveExporterServiceTest {
         assertTrue(archiveExporterService.getManifest(version).isPresent());
         assertEquals(1, archiveExporterService.listManifests().size());
     }
+
+    @Test
+    void rejectsReservedManifestAndOverlongArchiveVersions() {
+        Instant start = Instant.now().minus(1, ChronoUnit.DAYS);
+        Instant end = Instant.now();
+
+        assertThrows(IllegalArgumentException.class,
+                () -> archiveExporterService.exportArchive(start, end, "manifest"));
+        assertThrows(IllegalArgumentException.class,
+                () -> archiveExporterService.exportArchive(start, end, "MANIFEST"));
+        assertThrows(IllegalArgumentException.class,
+                () -> archiveExporterService.exportArchive(start, end, "a".repeat(33)));
+        assertThrows(IllegalArgumentException.class,
+                () -> archiveExporterService.verifyArchive("manifest"));
+        assertThrows(IllegalArgumentException.class,
+                () -> archiveExporterService.verifyArchive("../secret"));
+    }
 }

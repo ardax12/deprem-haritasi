@@ -49,10 +49,14 @@ class FeltReportControllerTest {
     @Autowired
     private com.ag.deprem.repository.SourceReportRevisionRepository revisionRepository;
 
+    @Autowired
+    private com.ag.deprem.service.FeltReportRateLimiter rateLimiter;
+
     private ObjectMapper objectMapper;
 
     @BeforeEach
     void setUp() throws Exception {
+        rateLimiter.reset();
         feltReportRepository.deleteAll();
         reportRepository.deleteAll();
         mockMvc = MockMvcBuilders.webAppContextSetup(webApplicationContext).build();
@@ -225,5 +229,52 @@ class FeltReportControllerTest {
                         .content(json))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.type").value("urn:deprem:bad-request-validation"));
+    }
+
+    @Test
+    void ignoresSpoofedCfConnectingIpWhenTrustDisabledAndSetsNoStoreOnSummary() throws Exception {
+        String path = "/api/v1/earthquakes/afad:731199/felt-reports";
+        String json = "{\"feltLevel\":\"WEAK\"}";
+
+        mockMvc.perform(post(path)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json)
+                        .header("CF-Connecting-IP", "198.51.100.1"))
+                .andExpect(status().isCreated())
+                .andExpect(header().string("Cache-Control", "no-store, private"));
+
+        // Changing spoofed CF-Connecting-IP must NOT bypass duplicate check when trust-cf-connecting-ip=false
+        mockMvc.perform(post(path)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json)
+                        .header("CF-Connecting-IP", "198.51.100.2"))
+                .andExpect(status().isConflict());
+
+        mockMvc.perform(get(path + "/summary"))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-store, private"));
+    }
+
+    @Test
+    void returns429WhenFeltReportBurstExceedsRateLimit() throws Exception {
+        String path = "/api/v1/earthquakes/afad:731199/felt-reports";
+        String json = "{\"feltLevel\":\"MODERATE\"}";
+
+        // Default limit is 10/min; first request succeeds (201), next 9 hit duplicate check (409), 11th hits 429
+        for (int i = 0; i < 10; i++) {
+            mockMvc.perform(post(path)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(json)
+                            .header("X-Forwarded-For", "203.0.113.77"))
+                    .andExpect(i == 0 ? status().isCreated() : status().isConflict());
+        }
+
+        mockMvc.perform(post(path)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json)
+                        .header("X-Forwarded-For", "203.0.113.77"))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(header().exists("Retry-After"))
+                .andExpect(jsonPath("$.type").value("urn:deprem:rate-limit-exceeded"));
     }
 }

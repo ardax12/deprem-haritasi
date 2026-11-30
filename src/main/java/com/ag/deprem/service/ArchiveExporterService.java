@@ -19,9 +19,11 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.io.IOException;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
@@ -58,7 +60,7 @@ public class ArchiveExporterService {
         this.archiveDirectory = archiveDirectory;
     }
 
-    private static final java.util.regex.Pattern SAFE_VERSION_PATTERN = java.util.regex.Pattern.compile("^[a-zA-Z0-9_-]{1,64}$");
+    private static final java.util.regex.Pattern SAFE_VERSION_PATTERN = java.util.regex.Pattern.compile("^[a-zA-Z0-9_-]{1,32}$");
 
     /**
      * Exports an archive shard for the specified time interval, calculates SHA-256 checksum,
@@ -69,9 +71,9 @@ public class ArchiveExporterService {
         if (start == null || end == null || !start.isBefore(end)) {
             throw new IllegalArgumentException("Parameter 'start' must be strictly before 'end'");
         }
-        validateArchiveVersion(archiveVersion);
+        String normalizedVersion = normalizeAndValidateArchiveVersion(archiveVersion);
 
-        log.info("Exporting archive shard '{}' for interval [{} to {}]", archiveVersion, start, end);
+        log.info("Exporting archive shard '{}' for interval [{} to {}]", normalizedVersion, start, end);
 
         List<SourceReportRevision> revisions = revisionRepository.findAllCurrentRevisionsBetween(start, end);
         List<UUID> reportIds = revisions.stream()
@@ -92,7 +94,7 @@ public class ArchiveExporterService {
         Instant now = Instant.now();
         ArchiveShardDto shardDto = new ArchiveShardDto(
                 SCHEMA_VERSION,
-                archiveVersion,
+                normalizedVersion,
                 now,
                 start,
                 end,
@@ -107,10 +109,7 @@ public class ArchiveExporterService {
             Files.createDirectories(dirPath);
 
             // Path traversal protection
-            Path shardFilePath = dirPath.resolve(archiveVersion + ".json").normalize();
-            if (!shardFilePath.startsWith(dirPath)) {
-                throw new SecurityException("Archive path escapes destination directory: " + archiveVersion);
-            }
+            Path shardFilePath = resolveShardFilePath(dirPath, normalizedVersion);
 
             // Serialize to JSON bytes
             byte[] jsonBytes = objectMapper.writerWithDefaultPrettyPrinter().writeValueAsBytes(shardDto);
@@ -118,19 +117,19 @@ public class ArchiveExporterService {
             // Compute SHA-256 checksum
             String checksum = computeSha256(jsonBytes);
 
-            // Write shard file to disk
-            Files.write(shardFilePath, jsonBytes);
+            // Write shard file atomically to disk
+            writeAtomically(shardFilePath, jsonBytes);
             log.info("Written archive shard file: {} (size: {} bytes, records: {})",
                     shardFilePath.toAbsolutePath(), jsonBytes.length, items.size());
 
             // Save or update ArchiveManifest entity in database
-            ArchiveManifest manifest = manifestRepository.findByArchiveVersion(archiveVersion)
+            ArchiveManifest manifest = manifestRepository.findByArchiveVersion(normalizedVersion)
                     .orElseGet(ArchiveManifest::new);
 
             if (manifest.getId() == null) {
                 manifest.setId(UUID.randomUUID());
             }
-            manifest.setArchiveVersion(archiveVersion);
+            manifest.setArchiveVersion(normalizedVersion);
             manifest.setStartAt(start);
             manifest.setEndAt(end);
             manifest.setRecordCount((long) items.size());
@@ -143,9 +142,9 @@ public class ArchiveExporterService {
             manifest = manifestRepository.save(manifest);
 
             // Explicitly verify the written file on disk before marking verified
-            boolean isVerified = verifyArchive(archiveVersion);
+            boolean isVerified = verifyArchive(normalizedVersion);
             if (!isVerified) {
-                throw new IllegalStateException("Immediate archive verification failed for version: " + archiveVersion);
+                throw new IllegalStateException("Immediate archive verification failed for version: " + normalizedVersion);
             }
             manifest.setVerified(true);
             manifest = manifestRepository.save(manifest);
@@ -153,22 +152,31 @@ public class ArchiveExporterService {
             // Update master manifest.json index file in archive directory
             updateMasterManifestFile(dirPath);
 
-            log.info("Archive shard '{}' exported and verified with checksum: {}", archiveVersion, checksum);
+            log.info("Archive shard '{}' exported and verified with checksum: {}", normalizedVersion, checksum);
 
             return mapToManifestDto(manifest);
         } catch (IOException | NoSuchAlgorithmException e) {
-            log.error("Failed to export archive shard '{}': {}", archiveVersion, e.getMessage(), e);
+            log.error("Failed to export archive shard '{}': {}", normalizedVersion, e.getMessage(), e);
             throw new RuntimeException("Arşiv dışa aktarma başarısız: " + e.getMessage(), e);
         }
     }
 
     public static void validateArchiveVersion(String archiveVersion) {
+        normalizeAndValidateArchiveVersion(archiveVersion);
+    }
+
+    public static String normalizeAndValidateArchiveVersion(String archiveVersion) {
         if (archiveVersion == null || archiveVersion.isBlank()) {
             throw new IllegalArgumentException("Parameter 'archiveVersion' cannot be blank");
         }
-        if (!SAFE_VERSION_PATTERN.matcher(archiveVersion.trim()).matches()) {
-            throw new IllegalArgumentException("Invalid archiveVersion format. Allowed characters: alphanumeric, underscore, hyphen (1-64 chars)");
+        String trimmed = archiveVersion.trim();
+        if (!SAFE_VERSION_PATTERN.matcher(trimmed).matches()) {
+            throw new IllegalArgumentException("Invalid archiveVersion format. Allowed characters: alphanumeric, underscore, hyphen (1-32 chars)");
         }
+        if ("manifest".equalsIgnoreCase(trimmed)) {
+            throw new IllegalArgumentException("Reserved archiveVersion 'manifest' is not allowed");
+        }
+        return trimmed;
     }
 
     /**
@@ -176,16 +184,18 @@ public class ArchiveExporterService {
      */
     @Transactional
     public boolean verifyArchive(String archiveVersion) {
-        Optional<ArchiveManifest> manifestOpt = manifestRepository.findByArchiveVersion(archiveVersion);
+        String normalizedVersion = normalizeAndValidateArchiveVersion(archiveVersion);
+        Optional<ArchiveManifest> manifestOpt = manifestRepository.findByArchiveVersion(normalizedVersion);
         if (manifestOpt.isEmpty()) {
-            log.warn("Cannot verify archive '{}': manifest record not found in database", archiveVersion);
+            log.warn("Cannot verify archive '{}': manifest record not found in database", normalizedVersion);
             return false;
         }
 
         ArchiveManifest manifest = manifestOpt.get();
-        Path shardFilePath = Paths.get(archiveDirectory).resolve(archiveVersion + ".json");
+        Path dirPath = Paths.get(archiveDirectory).toAbsolutePath().normalize();
+        Path shardFilePath = resolveShardFilePath(dirPath, normalizedVersion);
         if (!Files.exists(shardFilePath)) {
-            log.warn("Cannot verify archive '{}': file {} does not exist on disk", archiveVersion, shardFilePath);
+            log.warn("Cannot verify archive '{}': file {} does not exist on disk", normalizedVersion, shardFilePath);
             manifest.setVerified(false);
             manifestRepository.save(manifest);
             return false;
@@ -197,23 +207,27 @@ public class ArchiveExporterService {
 
             boolean matches = calculatedChecksum.equalsIgnoreCase(manifest.getChecksum());
             if (matches) {
-                // Verify record count by reading back
+                // Verify both metadata recordCount and actual deserialized items count
                 ArchiveShardDto shard = objectMapper.readValue(fileBytes, ArchiveShardDto.class);
-                if (shard.getRecordCount() == manifest.getRecordCount().intValue()) {
+                int expectedCount = manifest.getRecordCount().intValue();
+                if (shard != null
+                        && shard.getRecordCount() == expectedCount
+                        && shard.getItems() != null
+                        && shard.getItems().size() == expectedCount) {
                     manifest.setVerified(true);
                     manifestRepository.save(manifest);
-                    log.info("Archive '{}' successfully verified against checksum and record count", archiveVersion);
+                    log.info("Archive '{}' successfully verified against checksum and record count", normalizedVersion);
                     return true;
                 }
             }
 
-            log.error("Archive '{}' verification failed: checksum mismatch (expected {}, calculated {})",
-                    archiveVersion, manifest.getChecksum(), calculatedChecksum);
+            log.error("Archive '{}' verification failed: checksum or record-count mismatch (expected {}, calculated {})",
+                    normalizedVersion, manifest.getChecksum(), calculatedChecksum);
             manifest.setVerified(false);
             manifestRepository.save(manifest);
             return false;
         } catch (Exception e) {
-            log.error("Error verifying archive '{}': {}", archiveVersion, e.getMessage(), e);
+            log.error("Error verifying archive '{}': {}", normalizedVersion, e.getMessage(), e);
             manifest.setVerified(false);
             manifestRepository.save(manifest);
             return false;
@@ -229,8 +243,33 @@ public class ArchiveExporterService {
 
     @Transactional(readOnly = true)
     public Optional<ArchiveManifestDto> getManifest(String archiveVersion) {
-        return manifestRepository.findByArchiveVersion(archiveVersion)
+        String normalizedVersion = normalizeAndValidateArchiveVersion(archiveVersion);
+        return manifestRepository.findByArchiveVersion(normalizedVersion)
                 .map(this::mapToManifestDto);
+    }
+
+    private Path resolveShardFilePath(Path dirPath, String normalizedVersion) {
+        Path shardFilePath = dirPath.resolve(normalizedVersion + ".json").normalize();
+        if (!shardFilePath.startsWith(dirPath)) {
+            throw new SecurityException("Archive path escapes destination directory: " + normalizedVersion);
+        }
+        return shardFilePath;
+    }
+
+    private void writeAtomically(Path targetFile, byte[] bytes) throws IOException {
+        Path parent = targetFile.getParent();
+        Path tempFile = Files.createTempFile(parent, targetFile.getFileName().toString() + ".", ".tmp");
+        try {
+            Files.write(tempFile, bytes);
+            try {
+                Files.move(tempFile, targetFile, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            } catch (AtomicMoveNotSupportedException e) {
+                Files.move(tempFile, targetFile, StandardCopyOption.REPLACE_EXISTING);
+            }
+        } catch (IOException | RuntimeException e) {
+            Files.deleteIfExists(tempFile);
+            throw e;
+        }
     }
 
     private void updateMasterManifestFile(Path dirPath) {
@@ -238,7 +277,7 @@ public class ArchiveExporterService {
             List<ArchiveManifestDto> allManifests = listManifests();
             Path masterManifestPath = dirPath.resolve("manifest.json");
             byte[] bytes = objectMapper.writerWithDefaultPrettyPrinter().writeValueAsBytes(allManifests);
-            Files.write(masterManifestPath, bytes);
+            writeAtomically(masterManifestPath, bytes);
         } catch (Exception e) {
             log.warn("Could not write master manifest.json: {}", e.getMessage());
         }
@@ -271,7 +310,7 @@ public class ArchiveExporterService {
         EarthquakeItemDto dto = new EarthquakeItemDto();
         SourceReport report = rev.getSourceReport();
 
-        dto.setId(report.getSource().toLowerCase() + ":" + report.getSourceEventId());
+        dto.setId(report.getSource().toLowerCase(Locale.ROOT) + ":" + report.getSourceEventId());
         dto.setOccurredAt(rev.getOccurredAt());
         dto.setRetrievedAt(rev.getObservedAt());
         dto.setLatitude(rev.getLatitude());

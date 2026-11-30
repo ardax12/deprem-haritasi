@@ -66,7 +66,7 @@ public class SourceStatusTracker {
     }
 
     public SourceState getSourceState(String source) {
-        return states.computeIfAbsent(source.toUpperCase(), SourceState::new);
+        return states.computeIfAbsent(source.toUpperCase(java.util.Locale.ROOT), SourceState::new);
     }
 
     public void recordSuccess(String source, Instant time) {

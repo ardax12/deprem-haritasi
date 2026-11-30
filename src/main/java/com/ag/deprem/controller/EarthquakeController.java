@@ -39,7 +39,7 @@ public class EarthquakeController {
             @RequestParam(required = false) String place,
             @RequestParam(required = false) String source,
             @RequestParam(defaultValue = "0") int page,
-            @RequestParam(defaultValue = "100") int pageSize,
+            @RequestParam(defaultValue = "200") int pageSize,
             @RequestParam(required = false) String sort) {
 
         if (place != null && place.trim().length() > 100) {
@@ -56,7 +56,9 @@ public class EarthquakeController {
         );
 
         return ResponseEntity.ok()
-                .cacheControl(CacheControl.maxAge(60, TimeUnit.SECONDS).cachePublic())
+                .cacheControl(CacheControl.maxAge(60, TimeUnit.SECONDS)
+                        .cachePublic()
+                        .staleWhileRevalidate(180, TimeUnit.SECONDS))
                 .body(response);
     }
 
@@ -66,7 +68,9 @@ public class EarthquakeController {
                 .orElseThrow(() -> new NoSuchElementException("Earthquake not found with ID: " + id));
 
         return ResponseEntity.ok()
-                .cacheControl(CacheControl.maxAge(60, TimeUnit.SECONDS).cachePublic())
+                .cacheControl(CacheControl.maxAge(60, TimeUnit.SECONDS)
+                        .cachePublic()
+                        .staleWhileRevalidate(180, TimeUnit.SECONDS))
                 .body(detail);
     }
 }

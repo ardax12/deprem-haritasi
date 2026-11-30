@@ -21,16 +21,19 @@ public class KoeriScheduledPoller {
     private final KoeriPageParser parser;
     private final IngestionService ingestionService;
     private final SourceStatusTracker statusTracker;
+    private final CacheEvictionService cacheEvictionService;
     private final AtomicBoolean isPolling = new AtomicBoolean(false);
 
     public KoeriScheduledPoller(KoeriApiClient apiClient,
                                 KoeriPageParser parser,
                                 IngestionService ingestionService,
-                                SourceStatusTracker statusTracker) {
+                                SourceStatusTracker statusTracker,
+                                CacheEvictionService cacheEvictionService) {
         this.apiClient = apiClient;
         this.parser = parser;
         this.ingestionService = ingestionService;
         this.statusTracker = statusTracker;
+        this.cacheEvictionService = cacheEvictionService;
     }
 
     @Scheduled(fixedDelayString = "${koeri.sync.interval-ms:600000}", initialDelayString = "${koeri.sync.initial-delay-ms:15000}")
@@ -50,16 +53,19 @@ public class KoeriScheduledPoller {
                 String msg = "KOERI poller retrieved 0 events from page (total lines: " + parseResult.getTotalLines() + ")";
                 log.warn(msg);
                 statusTracker.recordFailure("KOERI", Instant.now(), msg);
+                cacheEvictionService.evictStatusCache();
             } else {
-                statusTracker.recordSuccess("KOERI", Instant.now());
                 if (!events.isEmpty()) {
                     IngestionService.IngestionSummary summary = ingestionService.ingestKoeriEvents(events);
                     log.info("Scheduled KOERI sync finished: parsed={}, summary={}", events.size(), summary);
                 }
+                statusTracker.recordSuccess("KOERI", Instant.now());
+                cacheEvictionService.evictStatusCache();
             }
         } catch (Exception e) {
             log.error("Error during scheduled KOERI sync: {}", e.getMessage(), e);
             statusTracker.recordFailure("KOERI", Instant.now(), e.getMessage());
+            cacheEvictionService.evictStatusCache();
         } finally {
             isPolling.set(false);
         }

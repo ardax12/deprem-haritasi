@@ -1,5 +1,6 @@
 package com.ag.deprem.service;
 
+import com.ag.deprem.config.CacheConfig;
 import com.ag.deprem.model.dto.EarthquakeDetailDto;
 import com.ag.deprem.model.dto.EarthquakeItemDto;
 import com.ag.deprem.model.dto.EarthquakesListResponseDto;
@@ -17,6 +18,7 @@ import com.ag.deprem.repository.SourceReportRevisionRepository;
 import jakarta.persistence.criteria.Expression;
 import jakarta.persistence.criteria.Predicate;
 import jakarta.persistence.criteria.CriteriaBuilder;
+import org.springframework.cache.annotation.Cacheable;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -25,6 +27,7 @@ import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
@@ -38,6 +41,9 @@ import java.util.UUID;
 @Service
 @Transactional(readOnly = true)
 public class EarthquakeQueryService {
+
+    static final Duration MAX_QUERY_WINDOW = Duration.ofDays(90);
+    static final int MAX_PAGE_INDEX = 1000;
 
     private final SourceReportRevisionRepository revisionRepository;
     private final SourceReportRepository reportRepository;
@@ -57,6 +63,7 @@ public class EarthquakeQueryService {
         this.locationParser = locationParser;
     }
 
+    @Cacheable(cacheNames = CacheConfig.CACHE_EARTHQUAKES_LIST)
     public EarthquakesListResponseDto queryEarthquakes(Instant start,
                                                        Instant end,
                                                        Double minMagnitude,
@@ -77,12 +84,20 @@ public class EarthquakeQueryService {
         if (effectiveStart.isAfter(effectiveEnd)) {
             throw new IllegalArgumentException("Parameter 'start' must be before 'end'");
         }
+        if (Duration.between(effectiveStart, effectiveEnd).compareTo(MAX_QUERY_WINDOW) > 0) {
+            throw new IllegalArgumentException("Sorgu zaman aralığı en fazla 90 gün olabilir");
+        }
+        if (page > MAX_PAGE_INDEX) {
+            throw new IllegalArgumentException("Sayfa numarası en fazla 1000 olabilir");
+        }
 
         int effectivePageSize = Math.clamp(pageSize, 1, 500);
         int effectivePage = Math.max(page, 0);
 
-        Sort sort = parseSort(sortParam);
-        Pageable pageable = PageRequest.of(effectivePage, effectivePageSize, sort);
+        SortSpec sortSpec = parseSortSpec(sortParam);
+        Pageable pageable = sortSpec.requiresNullsLast()
+                ? PageRequest.of(effectivePage, effectivePageSize)
+                : PageRequest.of(effectivePage, effectivePageSize, Sort.by(sortSpec.direction(), "occurredAt"));
 
         Double[] bboxCoords = parseBbox(bbox);
 
@@ -98,7 +113,7 @@ public class EarthquakeQueryService {
 
             // Source filter
             if (source != null && !source.isBlank() && !"ALL".equalsIgnoreCase(source.trim())) {
-                predicates.add(cb.equal(cb.upper(root.get("sourceReport").get("source")), source.trim().toUpperCase()));
+                predicates.add(cb.equal(cb.upper(root.get("sourceReport").get("source")), source.trim().toUpperCase(Locale.ROOT)));
             }
 
             // Magnitude filters
@@ -109,7 +124,7 @@ public class EarthquakeQueryService {
                 predicates.add(cb.lessThanOrEqualTo(root.get("magnitudeValue"), maxMagnitude));
             }
             if (magnitudeType != null && !magnitudeType.isBlank()) {
-                predicates.add(cb.equal(cb.upper(root.get("magnitudeType")), magnitudeType.trim().toUpperCase()));
+                predicates.add(cb.equal(cb.upper(root.get("magnitudeType")), magnitudeType.trim().toUpperCase(Locale.ROOT)));
             }
 
             // Depth filters
@@ -141,13 +156,26 @@ public class EarthquakeQueryService {
                 }
             }
 
-            // Place search with Turkish I/İ case folding
+            // Place search with Turkish I/İ case folding and escaped LIKE wildcards
             if (place != null && !place.isBlank()) {
-                String pattern = "%" + turkishFold(place.trim()) + "%";
-                Predicate inLocation = cb.like(turkishFold(cb, root.get("locationText")), pattern);
-                Predicate inProvince = cb.like(turkishFold(cb, root.get("province")), pattern);
-                Predicate inDistrict = cb.like(turkishFold(cb, root.get("district")), pattern);
+                String pattern = "%" + escapeLikeWildcards(turkishFold(place.trim())) + "%";
+                Predicate inLocation = cb.like(turkishFold(cb, root.get("locationText")), pattern, '\\');
+                Predicate inProvince = cb.like(turkishFold(cb, root.get("province")), pattern, '\\');
+                Predicate inDistrict = cb.like(turkishFold(cb, root.get("district")), pattern, '\\');
                 predicates.add(cb.or(inLocation, inProvince, inDistrict));
+            }
+
+            if (sortSpec.requiresNullsLast()
+                    && query != null
+                    && !Long.class.equals(query.getResultType())
+                    && !long.class.equals(query.getResultType())) {
+                Expression<Object> nullRank = cb.selectCase()
+                        .when(cb.isNull(root.get(sortSpec.property())), 1)
+                        .otherwise(0);
+                jakarta.persistence.criteria.Order primaryOrder = sortSpec.direction().isAscending()
+                        ? cb.asc(root.get(sortSpec.property()))
+                        : cb.desc(root.get(sortSpec.property()));
+                query.orderBy(cb.asc(nullRank), primaryOrder, cb.desc(root.get("occurredAt")));
             }
 
             return cb.and(predicates.toArray(new Predicate[0]));
@@ -180,7 +208,7 @@ public class EarthquakeQueryService {
                                 ? match.getRightReport()
                                 : match.getLeftReport();
                         if (partner != null) {
-                            dto.setMatchedEventId(partner.getSource().toLowerCase() + ":" + partner.getSourceEventId());
+                            dto.setMatchedEventId(partner.getSource().toLowerCase(Locale.ROOT) + ":" + partner.getSourceEventId());
                         }
                     }
                     return dto;
@@ -196,12 +224,7 @@ public class EarthquakeQueryService {
                 nextCursor
         );
 
-        String freshnessSource = (source != null && "KOERI".equalsIgnoreCase(source.trim())) ? "KOERI" : "AFAD";
-        FreshnessDto freshness = new FreshnessDto(
-                freshnessSource,
-                statusTracker.getLastSuccessfulFetchAt(freshnessSource),
-                statusTracker.getFreshnessStatus(freshnessSource, now)
-        );
+        FreshnessDto freshness = buildFreshness(source, now);
 
         return new EarthquakesListResponseDto(items, pageInfo, freshness);
     }
@@ -222,6 +245,9 @@ public class EarthquakeQueryService {
                 minDepthKm, maxDepthKm, bbox, place, null, page, pageSize, sortParam);
     }
 
+    @Cacheable(cacheNames = CacheConfig.CACHE_EARTHQUAKE_DETAIL,
+            key = "#idStr != null ? #idStr.trim().toLowerCase(T(java.util.Locale).ROOT) : ''",
+            unless = "#result == null")
     public Optional<EarthquakeDetailDto> getEarthquakeDetail(String idStr) {
         Optional<SourceReport> reportOpt = reportRepository.findReportByIdString(idStr);
         if (reportOpt.isEmpty()) {
@@ -262,7 +288,7 @@ public class EarthquakeQueryService {
                     detail.setMatchReason(m.getDecisionReason());
                     detail.setMatchScore(m.getScore());
                     currentDto.setMatchStatus(m.getStatus());
-                    currentDto.setMatchedEventId(partner.getSource().toLowerCase() + ":" + partner.getSourceEventId());
+                    currentDto.setMatchedEventId(partner.getSource().toLowerCase(Locale.ROOT) + ":" + partner.getSourceEventId());
                     break;
                 }
             }
@@ -271,6 +297,7 @@ public class EarthquakeQueryService {
         return Optional.of(detail);
     }
 
+    @Cacheable(cacheNames = CacheConfig.CACHE_SYSTEM_STATUS, key = "'status'")
     public StatusResponseDto getStatus() {
         Instant now = Instant.now();
         Instant afadFetch = statusTracker.getSourceState("AFAD").getLastSuccessfulFetchAt();
@@ -315,11 +342,52 @@ public class EarthquakeQueryService {
         return new StatusResponseDto("available", "live", List.of(afadStatus, koeriStatus));
     }
 
+    private FreshnessDto buildFreshness(String source, Instant now) {
+        if (source != null && !source.isBlank() && !"ALL".equalsIgnoreCase(source.trim())) {
+            String normalizedSource = source.trim().toUpperCase(Locale.ROOT);
+            return new FreshnessDto(
+                    normalizedSource,
+                    statusTracker.getLastSuccessfulFetchAt(normalizedSource),
+                    statusTracker.getFreshnessStatus(normalizedSource, now)
+            );
+        }
+
+        Instant afadFetch = statusTracker.getLastSuccessfulFetchAt("AFAD");
+        Instant koeriFetch = statusTracker.getLastSuccessfulFetchAt("KOERI");
+        String afadStatus = statusTracker.getFreshnessStatus("AFAD", now);
+        String koeriStatus = statusTracker.getFreshnessStatus("KOERI", now);
+
+        String worstStatus = freshnessSeverity(koeriStatus) > freshnessSeverity(afadStatus)
+                ? koeriStatus
+                : afadStatus;
+
+        Instant effectiveFetch;
+        if (afadFetch != null && koeriFetch != null) {
+            effectiveFetch = afadFetch.isBefore(koeriFetch) ? afadFetch : koeriFetch;
+        } else {
+            effectiveFetch = afadFetch != null ? afadFetch : koeriFetch;
+        }
+
+        return new FreshnessDto("ALL", effectiveFetch, worstStatus);
+    }
+
+    private static int freshnessSeverity(String status) {
+        if (status == null) {
+            return 1;
+        }
+        return switch (status) {
+            case "error" -> 3;
+            case "stale" -> 2;
+            case "delayed" -> 1;
+            default -> 0;
+        };
+    }
+
     private EarthquakeItemDto mapToItemDto(SourceReportRevision rev) {
         EarthquakeItemDto dto = new EarthquakeItemDto();
         SourceReport report = rev.getSourceReport();
 
-        dto.setId(report.getSource().toLowerCase() + ":" + report.getSourceEventId());
+        dto.setId(report.getSource().toLowerCase(Locale.ROOT) + ":" + report.getSourceEventId());
         dto.setOccurredAt(rev.getOccurredAt());
         dto.setRetrievedAt(rev.getObservedAt());
         dto.setLatitude(rev.getLatitude());
@@ -367,9 +435,11 @@ public class EarthquakeQueryService {
         return dto;
     }
 
-    private Sort parseSort(String sortParam) {
+    private record SortSpec(String property, Sort.Direction direction, boolean requiresNullsLast) {}
+
+    private SortSpec parseSortSpec(String sortParam) {
         if (sortParam == null || sortParam.isBlank()) {
-            return Sort.by(Sort.Direction.DESC, "occurredAt");
+            return new SortSpec("occurredAt", Sort.Direction.DESC, false);
         }
         String[] parts = sortParam.split(":");
         String field = parts[0].trim();
@@ -378,11 +448,11 @@ public class EarthquakeQueryService {
                 : Sort.Direction.DESC;
 
         if ("magnitude".equalsIgnoreCase(field)) {
-            return Sort.by(direction, "magnitudeValue").and(Sort.by(Sort.Direction.DESC, "occurredAt"));
+            return new SortSpec("magnitudeValue", direction, true);
         } else if ("depth".equalsIgnoreCase(field)) {
-            return Sort.by(direction, "depthKm");
+            return new SortSpec("depthKm", direction, true);
         } else {
-            return Sort.by(direction, "occurredAt");
+            return new SortSpec("occurredAt", direction, false);
         }
     }
 
@@ -430,5 +500,12 @@ public class EarthquakeQueryService {
                 .replace("ı", "i")
                 .toLowerCase(TR_LOCALE)
                 .toLowerCase(Locale.ROOT);
+    }
+
+    private static String escapeLikeWildcards(String input) {
+        return input
+                .replace("\\", "\\\\")
+                .replace("%", "\\%")
+                .replace("_", "\\_");
     }
 }

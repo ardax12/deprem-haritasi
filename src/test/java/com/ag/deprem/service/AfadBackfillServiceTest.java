@@ -67,4 +67,31 @@ class AfadBackfillServiceTest {
             backfillService.runBackfill(now, now.minus(1, ChronoUnit.DAYS));
         });
     }
+
+    @Test
+    void rejectsBackfillSpanExceeding31Days() {
+        Instant end = Instant.now();
+        Instant start = end.minus(32, ChronoUnit.DAYS);
+        assertThrows(IllegalArgumentException.class, () -> backfillService.runBackfill(start, end));
+    }
+
+    @Test
+    void scheduledDailyBackfillStaysInsideRetentionHorizon() {
+        AfadBackfillService retentionAware = new AfadBackfillService(
+                apiClient, ingestionService, 24, 0, true, true, 30);
+        when(apiClient.fetchEvents(any(Instant.class), any(Instant.class))).thenReturn(List.of());
+        when(ingestionService.ingestAfadEvents(any())).thenReturn(new IngestionService.IngestionSummary());
+
+        Instant before = Instant.now();
+        retentionAware.scheduledDailyBackfill();
+
+        org.mockito.ArgumentCaptor<Instant> startCaptor = org.mockito.ArgumentCaptor.forClass(Instant.class);
+        org.mockito.ArgumentCaptor<Instant> endCaptor = org.mockito.ArgumentCaptor.forClass(Instant.class);
+        verify(apiClient).fetchEvents(startCaptor.capture(), endCaptor.capture());
+
+        Instant retentionCutoff = before.minus(30, ChronoUnit.DAYS).minusSeconds(5);
+        assertFalse(startCaptor.getValue().isBefore(retentionCutoff),
+                "Scheduled backfill start should not precede retention cutoff");
+        assertTrue(startCaptor.getValue().isBefore(endCaptor.getValue()));
+    }
 }

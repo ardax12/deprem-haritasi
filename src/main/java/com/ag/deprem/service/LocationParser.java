@@ -3,6 +3,7 @@ package com.ag.deprem.service;
 import com.ag.deprem.model.dto.LocationInfoDto;
 import org.springframework.stereotype.Component;
 
+import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -11,15 +12,17 @@ public class LocationParser {
 
     private static final Pattern BRACKETED_PATTERN = Pattern.compile(
             "^(.*?)\\s*-\\s*\\[([0-9.,]+)\\s*km\\]\\s*(.*?)(?:\\s*\\((.*?)\\))?$",
-            Pattern.CASE_INSENSITIVE
+            Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE
     );
 
-    private static final Pattern SEA_KEYWORDS = Pattern.compile(
-            "(?i).*(deniz|k[oö]rfez|akdeniz|karadeniz|ege|marmara).*"
+    // Matches ASCII-folded Turkish sea/gulf/strait names with word boundaries so land settlements
+    // like Denizli, Körfez (Kocaeli), Karadeniz Ereğli, and Marmaraereğlisi are not misclassified.
+    private static final Pattern SEA_BODY_PATTERN = Pattern.compile(
+            ".*(?:^|[\\s(\\-])(?:denizi|akdeniz|karadeniz|ege\\s+denizi|marmara\\s+denizi|ege|korfezi|bogazi)(?:$|[\\s)\\-,]).*"
     );
 
-    private static final Pattern LAKE_KEYWORDS = Pattern.compile(
-            "(?iU).*(^|\\s)(van g[oö]l[uü]|hazar g[oö]l[uü]|iznik g[oö]l[uü]|beyşehir g[oö]l[uü]|eğridir g[oö]l[uü]|sapanca g[oö]l[uü]|burdur g[oö]l[uü]|tuz g[oö]l[uü]|g[oö]l[uü]?|baraj[iı]?)(\\s|$|\\(|-).*"
+    private static final Pattern LAKE_BODY_PATTERN = Pattern.compile(
+            ".*(?:^|\\s)(?:van\\s+golu|hazar\\s+golu|iznik\\s+golu|beysehir\\s+golu|egirdir\\s+golu|egridir\\s+golu|sapanca\\s+golu|burdur\\s+golu|tuz\\s+golu|golu|gol|baraji|baraj)(?:\\s|$|\\(|-).*"
     );
 
     public LocationInfoDto parse(String place, String province, String district, String country) {
@@ -54,8 +57,10 @@ public class LocationParser {
             info.setDistanceToCoastKm(distanceKm);
             info.setNearestSettlement(nearest.toString());
 
-            boolean isSea = SEA_KEYWORDS.matcher(region).matches();
-            boolean isLake = LAKE_KEYWORDS.matcher(region).matches();
+            String foldedRegion = foldTurkish(region);
+            boolean isSea = SEA_BODY_PATTERN.matcher(foldedRegion).matches()
+                    && !isKnownLandDistrict(foldedRegion, "", "");
+            boolean isLake = LAKE_BODY_PATTERN.matcher(foldedRegion).matches();
 
             if (isSea) {
                 info.setIsOffshore(true);
@@ -76,8 +81,13 @@ public class LocationParser {
             return info;
         }
 
-        // Check if pure sea without bracketed distance (e.g. "Ege Denizi", "Akdeniz")
-        if (SEA_KEYWORDS.matcher(trimmed).matches() && !isDenizliLand(trimmed, province)) {
+        String foldedPlace = foldTurkish(trimmed);
+        String foldedProvince = foldTurkish(province);
+        String foldedDistrict = foldTurkish(district);
+
+        // Check if pure sea without bracketed distance (e.g. "Ege Denizi", "Akdeniz", "Saros Körfezi")
+        if (SEA_BODY_PATTERN.matcher(foldedPlace).matches()
+                && !isKnownLandDistrict(foldedPlace, foldedProvince, foldedDistrict)) {
             info.setIsOffshore(true);
             info.setEnvironment("offshore");
             info.setDisplayLocation(trimmed + " (Açık Deniz)");
@@ -88,7 +98,7 @@ public class LocationParser {
         }
 
         // Check if pure lake without bracketed distance (e.g. "Van Gölü", "Hazar Gölü")
-        if (LAKE_KEYWORDS.matcher(trimmed).matches()) {
+        if (LAKE_BODY_PATTERN.matcher(foldedPlace).matches()) {
             info.setIsOffshore(false);
             info.setEnvironment("lake");
             info.setDisplayLocation(trimmed + " (Göl İçi)");
@@ -105,10 +115,58 @@ public class LocationParser {
         return info;
     }
 
-    private boolean isDenizliLand(String place, String province) {
-        String p = (province != null) ? province.toLowerCase() : "";
-        String pl = place.toLowerCase();
-        return (p.contains("denizli") || pl.contains("denizli")) && !pl.contains("denizi") && !pl.contains("körfez");
+    private boolean isKnownLandDistrict(String foldedPlace, String foldedProvince, String foldedDistrict) {
+        boolean explicitSeaBody = foldedPlace.contains("denizi")
+                || foldedPlace.contains("korfezi")
+                || foldedPlace.contains("bogazi")
+                || foldedPlace.contains("aciklari");
+        if (explicitSeaBody) {
+            return false;
+        }
+        // Denizli province/districts
+        if (foldedProvince.contains("denizli") || foldedPlace.contains("denizli")) {
+            return true;
+        }
+        // Karadeniz Ereğli (Zonguldak)
+        if (foldedPlace.contains("karadeniz eregli") || foldedDistrict.contains("karadeniz eregli")) {
+            return true;
+        }
+        // Marmaraereğlisi (Tekirdağ) & Marmara (Balıkesir)
+        if (foldedPlace.contains("marmaraereglisi") || foldedPlace.contains("marmara ereglisi")) {
+            return true;
+        }
+        // Akdeniz district of Mersin (e.g., "Akdeniz (Mersin)" or "MERSİN-AKDENİZ")
+        if (foldedPlace.contains("akdeniz")
+                && (foldedProvince.contains("mersin") || foldedPlace.contains("mersin") || "akdeniz".equals(foldedDistrict))) {
+            return true;
+        }
+        // Körfez district of Kocaeli
+        if (foldedPlace.contains("korfez")
+                && (foldedProvince.contains("kocaeli") || foldedPlace.contains("kocaeli") || "korfez".equals(foldedDistrict))) {
+            return true;
+        }
+        return false;
+    }
+
+    private static String foldTurkish(String input) {
+        if (input == null || input.isBlank()) {
+            return "";
+        }
+        return input
+                .replace('İ', 'i')
+                .replace('I', 'i')
+                .replace('ı', 'i')
+                .replace('Ö', 'o')
+                .replace('ö', 'o')
+                .replace('Ü', 'u')
+                .replace('ü', 'u')
+                .replace('Ş', 's')
+                .replace('ş', 's')
+                .replace('Ç', 'c')
+                .replace('ç', 'c')
+                .replace('Ğ', 'g')
+                .replace('ğ', 'g')
+                .toLowerCase(Locale.ROOT);
     }
 
     private String buildDefaultPlace(String province, String district, String country) {

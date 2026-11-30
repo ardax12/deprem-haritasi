@@ -146,4 +146,95 @@ class EventMatchingServiceTest {
 
         assertEquals(0, matchRepository.count(), "Reports from the same source must never match each other");
     }
+
+    @Test
+    void testRevisionDivergenceDissolvesOrphanedOneMemberEventGroup() {
+        AfadRawEventDto afad = new AfadRawEventDto();
+        afad.setEventId("afad-rev-1");
+        afad.setDate("2026-10-14T11:39:45");
+        afad.setLatitude("37.1270");
+        afad.setLongitude("35.0500");
+        afad.setDepth("10.0");
+        afad.setMagnitude("3.1");
+        afad.setType("ML");
+        afad.setLocation("Cukurova (Adana)");
+
+        KoeriRawEventDto koeri = new KoeriRawEventDto(
+                "2026.10.14", "14:39:45", "37.1270", "35.0500", "10.0",
+                null, "3.1", null, "CUKUROVA (ADANA)", "İlksel", "line"
+        );
+
+        ingestionService.ingestAfadEvents(List.of(afad));
+        ingestionService.ingestKoeriEvents(List.of(koeri));
+
+        assertEquals(1, matchRepository.findByStatus("AUTO_MATCHED").size());
+        assertEquals(1, groupRepository.count());
+
+        // AFAD revises the event far away (> 500 km), breaking the match
+        AfadRawEventDto afadMoved = new AfadRawEventDto();
+        afadMoved.setEventId("afad-rev-1");
+        afadMoved.setDate("2026-10-14T11:39:45");
+        afadMoved.setLatitude("41.0000");
+        afadMoved.setLongitude("29.0000");
+        afadMoved.setDepth("12.0");
+        afadMoved.setMagnitude("3.4");
+        afadMoved.setType("ML");
+        afadMoved.setLocation("Istanbul");
+
+        ingestionService.ingestAfadEvents(List.of(afadMoved));
+
+        assertEquals(0, matchRepository.findByStatus("AUTO_MATCHED").size(),
+                "Broken match must be SUPERSEDED");
+        assertEquals(0, groupRepository.count(),
+                "Orphaned 1-member EventGroup must be dissolved");
+        assertEquals(0, memberRepository.count(),
+                "Orphaned EventGroupMember must be removed");
+    }
+
+    @Test
+    void testOneToOneAutoMatchInvariantSupersedesStalePartnerWhenBetterMatchArrives() {
+        // First AFAD event at 11:39:00, ~25 km away from KOERI
+        AfadRawEventDto afadWeak = new AfadRawEventDto();
+        afadWeak.setEventId("afad-weak");
+        afadWeak.setDate("2026-10-14T11:39:00");
+        afadWeak.setLatitude("37.2500");
+        afadWeak.setLongitude("35.1500");
+        afadWeak.setDepth("10.0");
+        afadWeak.setMagnitude("3.0");
+        afadWeak.setType("ML");
+        afadWeak.setLocation("Adana North");
+
+        // KOERI event at 11:39:25 UTC (14:39:25 TRT)
+        KoeriRawEventDto koeri = new KoeriRawEventDto(
+                "2026.10.14", "14:39:25", "37.1270", "35.0500", "10.0",
+                null, "3.0", null, "CUKUROVA (ADANA)", "İlksel", "line"
+        );
+
+        ingestionService.ingestAfadEvents(List.of(afadWeak));
+        ingestionService.ingestKoeriEvents(List.of(koeri));
+        assertEquals(1, matchRepository.findByStatus("AUTO_MATCHED").size());
+
+        // Now a near-identical AFAD event arrives for the exact KOERI timestamp & epicenter
+        AfadRawEventDto afadExact = new AfadRawEventDto();
+        afadExact.setEventId("afad-exact");
+        afadExact.setDate("2026-10-14T11:39:25");
+        afadExact.setLatitude("37.1270");
+        afadExact.setLongitude("35.0500");
+        afadExact.setDepth("10.0");
+        afadExact.setMagnitude("3.0");
+        afadExact.setType("ML");
+        afadExact.setLocation("Cukurova (Adana)");
+
+        ingestionService.ingestAfadEvents(List.of(afadExact));
+
+        List<EventMatch> activeAutoMatches = matchRepository.findByStatus("AUTO_MATCHED");
+        assertEquals(1, activeAutoMatches.size(),
+                "Strict 1:1 invariant: KOERI must have only one active AUTO_MATCHED partner");
+        var exactReport = reportRepository.findBySourceAndSourceEventId("AFAD", "afad-exact").orElseThrow();
+        List<EventMatch> exactMatches = matchRepository.findActiveMatchesByReportIds(List.of(exactReport.getId()));
+        assertEquals(1, exactMatches.size(),
+                "Active match must point to the stronger afad-exact report");
+        assertEquals(1, groupRepository.count(), "Only 1 unified EventGroup should remain");
+        assertEquals(2, memberRepository.count(), "Unified EventGroup must have exactly 2 members");
+    }
 }

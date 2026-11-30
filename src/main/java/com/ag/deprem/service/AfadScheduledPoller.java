@@ -21,14 +21,20 @@ public class AfadScheduledPoller {
 
     private final AfadApiClient apiClient;
     private final IngestionService ingestionService;
+    private final SourceStatusTracker statusTracker;
+    private final CacheEvictionService cacheEvictionService;
     private final Duration windowDuration;
     private final AtomicBoolean isPolling = new AtomicBoolean(false);
 
     public AfadScheduledPoller(AfadApiClient apiClient,
                                IngestionService ingestionService,
+                               SourceStatusTracker statusTracker,
+                               CacheEvictionService cacheEvictionService,
                                @Value("${afad.sync.window-hours:24}") int windowHours) {
         this.apiClient = apiClient;
         this.ingestionService = ingestionService;
+        this.statusTracker = statusTracker;
+        this.cacheEvictionService = cacheEvictionService;
         this.windowDuration = Duration.ofHours(windowHours);
     }
 
@@ -42,13 +48,18 @@ public class AfadScheduledPoller {
 
         Instant now = Instant.now();
         Instant start = now.minus(windowDuration);
+        statusTracker.recordAttempt("AFAD", now);
         log.info("Starting scheduled AFAD sync for interval: [{} to {}]", start, now);
 
         try {
             List<AfadRawEventDto> rawEvents = apiClient.fetchEvents(start, now);
             IngestionService.IngestionSummary summary = ingestionService.ingestAfadEvents(rawEvents);
+            statusTracker.recordSuccess("AFAD", Instant.now());
+            cacheEvictionService.evictStatusCache();
             log.info("Scheduled AFAD sync finished: {}", summary);
         } catch (Exception e) {
+            statusTracker.recordFailure("AFAD", Instant.now(), e.getMessage());
+            cacheEvictionService.evictStatusCache();
             log.error("Error during scheduled AFAD sync: {}", e.getMessage(), e);
         } finally {
             isPolling.set(false);

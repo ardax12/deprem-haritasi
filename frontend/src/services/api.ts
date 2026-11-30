@@ -7,21 +7,25 @@ export interface TimeWindow {
   end: string;
 }
 
-export function computeTimeWindow(timeRange: FilterParams['timeRange']): TimeWindow {
-  const now = new Date();
-  let start = new Date(now.getTime() - 24 * 60 * 60 * 1000); // default 24h
+const MINUTE_MS = 60_000;
+
+export function computeTimeWindow(timeRange: FilterParams['timeRange'], nowMs: number = Date.now()): TimeWindow {
+  // Quantize to the upcoming UTC minute boundary so all requests in the same minute share
+  // identical cacheable URLs without cutting off earthquakes occurring during the current minute.
+  const endMs = Math.floor(nowMs / MINUTE_MS) * MINUTE_MS + MINUTE_MS;
+  let durationMs = 24 * 60 * 60 * 1000; // default 24h
 
   if (timeRange === '3d') {
-    start = new Date(now.getTime() - 3 * 24 * 60 * 60 * 1000);
+    durationMs = 3 * 24 * 60 * 60 * 1000;
   } else if (timeRange === '7d') {
-    start = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+    durationMs = 7 * 24 * 60 * 60 * 1000;
   } else if (timeRange === '30d') {
-    start = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
+    durationMs = 30 * 24 * 60 * 60 * 1000;
   }
 
   return {
-    start: start.toISOString(),
-    end: now.toISOString()
+    start: new Date(endMs - durationMs).toISOString(),
+    end: new Date(endMs).toISOString()
   };
 }
 
@@ -37,7 +41,7 @@ export async function fetchEarthquakes(
   query.set('start', window.start);
   query.set('end', window.end);
   query.set('page', page.toString());
-  query.set('pageSize', '500');
+  query.set('pageSize', '200');
   query.set('sort', filters.sortBy);
 
   if (filters.minMagnitude !== null && filters.minMagnitude !== undefined && filters.minMagnitude > 0) {

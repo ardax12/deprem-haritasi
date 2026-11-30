@@ -11,19 +11,25 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
-import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.locks.ReentrantLock;
 
 @Service
 public class IngestionService {
@@ -36,7 +42,10 @@ public class IngestionService {
     private final KoeriDataNormalizer koeriNormalizer;
     private final EventMatchingService matchingService;
     private final IndexNowService indexNowService;
+    private final CacheEvictionService cacheEvictionService;
+    private final TransactionTemplate transactionTemplate;
     private final double indexNowMinMagnitude;
+    private final ConcurrentHashMap<String, ReentrantLock> sourceLocks = new ConcurrentHashMap<>();
 
     public IngestionService(SourceReportRepository sourceReportRepository,
                             SourceReportRevisionRepository revisionRepository,
@@ -44,6 +53,8 @@ public class IngestionService {
                             KoeriDataNormalizer koeriNormalizer,
                             EventMatchingService matchingService,
                             IndexNowService indexNowService,
+                            CacheEvictionService cacheEvictionService,
+                            PlatformTransactionManager transactionManager,
                             @Value("${app.seo.indexnow.min-magnitude:4.0}") double indexNowMinMagnitude) {
         this.sourceReportRepository = sourceReportRepository;
         this.revisionRepository = revisionRepository;
@@ -51,6 +62,8 @@ public class IngestionService {
         this.koeriNormalizer = koeriNormalizer;
         this.matchingService = matchingService;
         this.indexNowService = indexNowService;
+        this.cacheEvictionService = cacheEvictionService;
+        this.transactionTemplate = new TransactionTemplate(transactionManager);
         this.indexNowMinMagnitude = indexNowMinMagnitude;
     }
 
@@ -74,7 +87,6 @@ public class IngestionService {
         }
     }
 
-    @Transactional
     public IngestionSummary ingestAfadEvents(List<AfadRawEventDto> rawEvents) {
         if (rawEvents == null || rawEvents.isEmpty()) {
             return new IngestionSummary();
@@ -104,7 +116,6 @@ public class IngestionService {
         return summary;
     }
 
-    @Transactional
     public IngestionSummary ingestKoeriEvents(List<KoeriRawEventDto> rawEvents) {
         if (rawEvents == null || rawEvents.isEmpty()) {
             return new IngestionSummary();
@@ -134,16 +145,55 @@ public class IngestionService {
         return summary;
     }
 
-    @Transactional
     public IngestionSummary ingestReports(String source, List<NormalizedReportDto> reports) {
-        IngestionSummary summary = new IngestionSummary();
         if (reports == null || reports.isEmpty()) {
-            return summary;
+            return new IngestionSummary();
         }
 
+        String normalizedSource = (source != null && !source.isBlank())
+                ? source.trim().toUpperCase(Locale.ROOT)
+                : "UNKNOWN";
+        ReentrantLock lock = sourceLocks.computeIfAbsent(normalizedSource, ignored -> new ReentrantLock());
+        lock.lock();
+        try {
+            IngestionSummary result = transactionTemplate.execute(status -> doIngestReports(normalizedSource, reports));
+            return result != null ? result : new IngestionSummary();
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    private IngestionSummary doIngestReports(String source, List<NormalizedReportDto> reports) {
+        IngestionSummary summary = new IngestionSummary();
         Instant now = Instant.now();
         Map<UUID, Runnable> matchingActions = new LinkedHashMap<>();
         List<String> notifiableUrls = new ArrayList<>();
+
+        // Batch-load existing SourceReports and their active SourceReportRevisions
+        Set<String> candidateEventIds = new LinkedHashSet<>();
+        for (NormalizedReportDto dto : reports) {
+            if (dto != null && dto.isValid() && dto.getSourceEventId() != null) {
+                candidateEventIds.add(dto.getSourceEventId());
+            }
+        }
+
+        Map<String, SourceReport> existingByEventId = new HashMap<>();
+        if (!candidateEventIds.isEmpty()) {
+            for (SourceReport existing : sourceReportRepository.findBySourceAndSourceEventIdIn(source, candidateEventIds)) {
+                existingByEventId.put(existing.getSourceEventId(), existing);
+            }
+        }
+
+        List<UUID> currentRevisionIds = existingByEventId.values().stream()
+                .map(SourceReport::getCurrentRevisionId)
+                .filter(Objects::nonNull)
+                .toList();
+        Map<UUID, SourceReportRevision> latestRevisionByReportId = new HashMap<>();
+        if (!currentRevisionIds.isEmpty()) {
+            for (SourceReportRevision rev : revisionRepository.findAllById(currentRevisionIds)) {
+                latestRevisionByReportId.put(rev.getSourceReport().getId(), rev);
+            }
+        }
 
         for (NormalizedReportDto dto : reports) {
             summary.total++;
@@ -152,20 +202,20 @@ public class IngestionService {
                 continue;
             }
 
-            Optional<SourceReport> existingOpt = sourceReportRepository
-                    .findBySourceAndSourceEventId(dto.getSource(), dto.getSourceEventId());
+            SourceReport existing = existingByEventId.get(dto.getSourceEventId());
 
-            if (existingOpt.isEmpty() && "KOERI".equalsIgnoreCase(dto.getSource())) {
-                existingOpt = resolveExistingKoeriReport(dto);
-                if (existingOpt.isPresent()) {
-                    SourceReport existingReport = existingOpt.get();
-                    dto.setSourceEventId(existingReport.getSourceEventId());
+            if (existing == null && "KOERI".equalsIgnoreCase(dto.getSource()) && Boolean.TRUE.equals(dto.getIsEventUpdate())) {
+                Optional<SourceReport> resolvedOpt = resolveExistingKoeriReport(dto);
+                if (resolvedOpt.isPresent()) {
+                    existing = resolvedOpt.get();
+                    dto.setSourceEventId(existing.getSourceEventId());
                     dto.setNormalizedHash(koeriNormalizer.computeNormalizedHash(dto));
                     dto.setIsEventUpdate(true);
+                    existingByEventId.put(existing.getSourceEventId(), existing);
                 }
             }
 
-            if (existingOpt.isEmpty()) {
+            if (existing == null) {
                 // New Source Report
                 SourceReport report = new SourceReport();
                 report.setId(UUID.randomUUID());
@@ -181,8 +231,8 @@ public class IngestionService {
 
                 sourceReportRepository.save(report);
                 revisionRepository.save(revision);
-                sourceReportRepository.flush();
-                revisionRepository.flush();
+                existingByEventId.put(report.getSourceEventId(), report);
+                latestRevisionByReportId.put(report.getId(), revision);
                 summary.inserted++;
 
                 matchingActions.put(report.getId(),
@@ -192,61 +242,87 @@ public class IngestionService {
                             + ":" + report.getSourceEventId());
                 }
             } else {
-                SourceReport report = existingOpt.get();
-                report.setLastSeenAt(now);
+                SourceReportRevision latestRev = latestRevisionByReportId.get(existing.getId());
+                if (latestRev == null) {
+                    latestRev = revisionRepository
+                            .findFirstBySourceReportIdOrderByRevisionNumberDesc(existing.getId())
+                            .orElse(null);
+                    if (latestRev != null) {
+                        latestRevisionByReportId.put(existing.getId(), latestRev);
+                    }
+                }
 
-                Optional<SourceReportRevision> latestRevOpt = revisionRepository
-                        .findFirstBySourceReportIdOrderByRevisionNumberDesc(report.getId());
-
-                if (latestRevOpt.isPresent() &&
-                        latestRevOpt.get().getNormalizedHash().equals(dto.getNormalizedHash())) {
-                    // Content identical -> avoid heavy and redundant database UPDATE
+                if (latestRev != null && latestRev.getNormalizedHash().equals(dto.getNormalizedHash())) {
+                    // Content identical -> do not mutate entity, avoiding redundant UPDATE statements
                     summary.unchanged++;
                 } else {
                     // Content changed -> create new revision
-                    int nextRevNumber = latestRevOpt.map(r -> r.getRevisionNumber() + 1).orElse(1);
-                    SourceReportRevision newRevision = createRevision(report, dto, nextRevNumber, now);
+                    int nextRevNumber = (latestRev != null) ? latestRev.getRevisionNumber() + 1 : 1;
+                    SourceReportRevision newRevision = createRevision(existing, dto, nextRevNumber, now);
 
-                    report.setCurrentRevisionId(newRevision.getId());
-                    report.setIsEventUpdate(true);
+                    existing.setLastSeenAt(now);
+                    existing.setCurrentRevisionId(newRevision.getId());
+                    existing.setIsEventUpdate(true);
                     if (dto.getSourceUpdatedAt() != null) {
-                        report.setSourceUpdatedAt(dto.getSourceUpdatedAt());
+                        existing.setSourceUpdatedAt(dto.getSourceUpdatedAt());
                     }
 
-                    sourceReportRepository.save(report);
+                    sourceReportRepository.save(existing);
                     revisionRepository.save(newRevision);
-                    sourceReportRepository.flush();
-                    revisionRepository.flush();
+                    latestRevisionByReportId.put(existing.getId(), newRevision);
                     summary.updated++;
 
-                    matchingActions.put(report.getId(),
-                            () -> matchingService.handleRevisionChange(report, newRevision));
+                    SourceReport updatedReport = existing;
+                    matchingActions.put(updatedReport.getId(),
+                            () -> matchingService.handleRevisionChange(updatedReport, newRevision));
                 }
             }
         }
 
-        if (!matchingActions.isEmpty()) {
-            // Matching needs committed reports and revisions in its independent transactions.
-            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-                @Override
-                public void afterCommit() {
-                    matchingActions.forEach((reportId, action) -> {
-                        try {
-                            action.run();
-                        } catch (Exception e) {
-                            log.warn("Matching failed for report {}: {}", reportId, e.getMessage());
-                        }
-                    });
-                    if (!notifiableUrls.isEmpty()) {
-                        indexNowService.submitUrls(notifiableUrls);
-                    }
+        boolean dataChanged = summary.inserted > 0 || summary.updated > 0;
+        if (!matchingActions.isEmpty() || dataChanged) {
+            Runnable postCommit = () -> {
+                if (dataChanged) {
+                    cacheEvictionService.evictAllEarthquakeCaches();
                 }
-            });
+                matchingActions.forEach((reportId, action) -> {
+                    try {
+                        action.run();
+                    } catch (Exception e) {
+                        log.warn("Matching failed for report {}: {}", reportId, e.getMessage());
+                    }
+                });
+                if (!matchingActions.isEmpty()) {
+                    cacheEvictionService.evictAllEarthquakeCaches();
+                }
+                if (!notifiableUrls.isEmpty()) {
+                    indexNowService.submitUrls(notifiableUrls);
+                }
+            };
+
+            if (TransactionSynchronizationManager.isActualTransactionActive()) {
+                // Matching needs committed reports and revisions in its independent transactions.
+                TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                    @Override
+                    public void afterCommit() {
+                        postCommit.run();
+                    }
+                });
+            } else {
+                postCommit.run();
+            }
         }
         return summary;
     }
 
+    /**
+     * Resolves an existing KOERI report for an explicitly revised solution (REVIZE*).
+     * Never merges distinct İlksel aftershocks into fake revisions.
+     */
     private Optional<SourceReport> resolveExistingKoeriReport(NormalizedReportDto dto) {
+        if (!Boolean.TRUE.equals(dto.getIsEventUpdate())) {
+            return Optional.empty();
+        }
         if (dto.getOccurredAt() == null || dto.getLatitude() == null || dto.getLongitude() == null) {
             return Optional.empty();
         }
@@ -269,11 +345,6 @@ public class IngestionService {
                 continue;
             }
 
-            long timeDelta = Math.abs(Duration.between(dto.getOccurredAt(), cand.getOccurredAt()).toSeconds());
-            boolean isRevisionIndicator = Boolean.TRUE.equals(dto.getIsEventUpdate());
-            boolean closeSpatioTemporal = (timeDelta <= 5 && dist <= 5.0);
-
-            // Check magnitude delta if both have values
             if (dto.getMagnitudeValue() != null && cand.getMagnitudeValue() != null) {
                 double magDiff = Math.abs(dto.getMagnitudeValue() - cand.getMagnitudeValue());
                 if (magDiff > 0.8) {
@@ -281,11 +352,9 @@ public class IngestionService {
                 }
             }
 
-            if (isRevisionIndicator || closeSpatioTemporal) {
-                if (dist < minDistance) {
-                    minDistance = dist;
-                    bestMatch = cand;
-                }
+            if (dist < minDistance) {
+                minDistance = dist;
+                bestMatch = cand;
             }
         }
 

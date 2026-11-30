@@ -16,6 +16,7 @@ import java.util.UUID;
 @Repository
 public interface SourceReportRepository extends JpaRepository<SourceReport, UUID> {
     Optional<SourceReport> findBySourceAndSourceEventId(String source, String sourceEventId);
+    List<SourceReport> findBySourceAndSourceEventIdIn(String source, Collection<String> sourceEventIds);
     List<SourceReport> findByFirstSeenAtBefore(Instant cutoff);
 
     @Modifying(clearAutomatically = true, flushAutomatically = true)
@@ -26,7 +27,7 @@ public interface SourceReportRepository extends JpaRepository<SourceReport, UUID
         if (idStr == null || idStr.isBlank()) {
             return Optional.empty();
         }
-        String lower = idStr.toLowerCase();
+        String lower = idStr.toLowerCase(java.util.Locale.ROOT);
         if (lower.startsWith("afad:")) {
             return findBySourceAndSourceEventId("AFAD", idStr.substring(5));
         } else if (lower.startsWith("koeri:")) {

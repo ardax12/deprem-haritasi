@@ -24,6 +24,8 @@ jobs:
           DB_URL: ${{ secrets.SUPABASE_DB_URL }}
           BACKUP_PUBKEY: ${{ secrets.BACKUP_PUBLIC_KEY }}
         run: |
+          set -euo pipefail
+
           if [ -z "$DB_URL" ]; then
             echo "::error::SUPABASE_DB_URL secret is not set. Skipping backup."
             exit 1
@@ -41,6 +43,12 @@ jobs:
           echo "Exporting database..."
           pg_dump "$DB_URL" --clean --if-exists --no-owner --no-privileges | gzip > "$DUMP_FILE"
 
+          if [ ! -s "$DUMP_FILE" ] || ! gzip -t "$DUMP_FILE"; then
+            echo "::error::Database dump is empty or corrupted."
+            rm -f "$DUMP_FILE"
+            exit 1
+          fi
+
           echo "Importing backup public key..."
           echo "$BACKUP_PUBKEY" | gpg --import
 
@@ -48,12 +56,12 @@ jobs:
           gpg --encrypt --trust-model always -r backup-recipient "$DUMP_FILE" -o "$ENC_FILE"
           rm -f "$DUMP_FILE"
 
-          if [ ! -f "$ENC_FILE" ]; then
-            echo "::error::Encryption failed. Target file does not exist."
+          if [ ! -s "$ENC_FILE" ]; then
+            echo "::error::Encryption failed. Target file does not exist or is empty."
             exit 1
           fi
 
-          echo "BACKUP_FILE=$ENC_FILE" >> $GITHUB_ENV
+          echo "BACKUP_FILE=$ENC_FILE" >> "$GITHUB_ENV"
 
       - name: Upload Encrypted Artifact
         if: env.BACKUP_FILE != ''

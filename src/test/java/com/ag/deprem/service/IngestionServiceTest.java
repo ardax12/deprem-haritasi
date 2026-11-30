@@ -191,4 +191,71 @@ class IngestionServiceTest {
         assertEquals(39.0, rev.getLatitude());
         assertEquals(35.0, rev.getLongitude());
     }
+
+    @Autowired
+    private jakarta.persistence.EntityManagerFactory entityManagerFactory;
+
+    @Test
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    void testReingestingIdenticalPayloadExecutesZeroEntityUpdates() throws Exception {
+        List<AfadRawEventDto> samples;
+        try (InputStream is = getClass().getResourceAsStream("/fixtures/afad/afad_sample_events.json")) {
+            samples = objectMapper.readValue(is, new TypeReference<>() {});
+        }
+        try {
+            ingestionService.ingestAfadEvents(samples);
+            SourceReport before = reportRepository.findBySourceAndSourceEventId("AFAD", "731199").orElseThrow();
+
+            org.hibernate.stat.Statistics stats = entityManagerFactory
+                    .unwrap(org.hibernate.SessionFactory.class)
+                    .getStatistics();
+            boolean prevEnabled = stats.isStatisticsEnabled();
+            stats.setStatisticsEnabled(true);
+            try {
+                stats.clear();
+                IngestionService.IngestionSummary second = ingestionService.ingestAfadEvents(samples);
+                assertEquals(2, second.getUnchanged());
+                assertEquals(0, stats.getEntityUpdateCount(),
+                        "Re-ingesting identical payloads must execute 0 entity UPDATEs");
+            } finally {
+                stats.setStatisticsEnabled(prevEnabled);
+            }
+
+            SourceReport after = reportRepository.findBySourceAndSourceEventId("AFAD", "731199").orElseThrow();
+            assertEquals(before.getLastSeenAt(), after.getLastSeenAt(),
+                    "lastSeenAt must not be mutated for unchanged payloads");
+        } finally {
+            reportRepository.deleteAll();
+        }
+    }
+
+    @Test
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    void testDistinctKoeriIlkselAftershocksStaySeparateWhileRevizeLinksAsRevision() {
+        com.ag.deprem.model.dto.KoeriRawEventDto first = new com.ag.deprem.model.dto.KoeriRawEventDto(
+                "2026.10.14", "14:00:00", "38.1000", "36.2000", "8.0",
+                null, "3.1", null, "GOKSUN (KAHRAMANMARAS)", "İlksel", "line-1"
+        );
+        com.ag.deprem.model.dto.KoeriRawEventDto aftershock4sLater = new com.ag.deprem.model.dto.KoeriRawEventDto(
+                "2026.10.14", "14:00:04", "38.1020", "36.2010", "7.5",
+                null, "2.9", null, "GOKSUN (KAHRAMANMARAS)", "İlksel", "line-2"
+        );
+        com.ag.deprem.model.dto.KoeriRawEventDto revisionOfFirst = new com.ag.deprem.model.dto.KoeriRawEventDto(
+                "2026.10.14", "14:00:01", "38.1005", "36.2002", "8.2",
+                null, "3.2", "3.3", "GOKSUN (KAHRAMANMARAS)", "REVIZE01 (2026.10.14 14:05:00)", "line-3"
+        );
+
+        try {
+            IngestionService.IngestionSummary s1 = ingestionService.ingestKoeriEvents(List.of(first, aftershock4sLater));
+            assertEquals(2, s1.getInserted(), "Two distinct İlksel lines 4s apart must stay two distinct reports");
+            assertEquals(2, reportRepository.count());
+
+            IngestionService.IngestionSummary s2 = ingestionService.ingestKoeriEvents(List.of(revisionOfFirst));
+            assertEquals(1, s2.getUpdated(), "REVIZE01 line must link as a new revision on existing report");
+            assertEquals(2, reportRepository.count());
+            assertEquals(3, revisionRepository.count());
+        } finally {
+            reportRepository.deleteAll();
+        }
+    }
 }

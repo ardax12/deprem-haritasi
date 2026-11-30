@@ -103,4 +103,39 @@ class KoeriDataNormalizerTest {
         NormalizedReportDto dtoDate = normalizer.normalize(invalidDate);
         assertFalse(dtoDate.isValid());
     }
+
+    @Test
+    void testForeignAndOffshoreRowsNotHardcodedAsTurkey() {
+        KoeriRawEventDto greece = new KoeriRawEventDto(
+                "2026.10.14", "12:00:00", "37.9", "23.7", "10.0",
+                null, "3.4", null, "ATINA (YUNANISTAN)", "İlksel", "line"
+        );
+        NormalizedReportDto greeceDto = normalizer.normalize(greece);
+        assertEquals("Yunanistan", greeceDto.getCountry());
+        assertNull(greeceDto.getProvince());
+
+        KoeriRawEventDto aegean = new KoeriRawEventDto(
+                "2026.10.14", "12:05:00", "38.2", "25.8", "12.0",
+                null, "3.1", null, "EGE DENIZI", "İlksel", "line"
+        );
+        NormalizedReportDto aegeanDto = normalizer.normalize(aegean);
+        assertNull(aegeanDto.getCountry());
+    }
+
+    @Test
+    void testSecondaryMagnitudeChangesNormalizedHash() {
+        KoeriRawEventDto first = new KoeriRawEventDto(
+                "2026.10.14", "12:00:00", "38.0", "35.0", "10.0",
+                "2.8", "3.0", "3.5", "Test (KONYA)", "İlksel", "line"
+        );
+        KoeriRawEventDto updatedMl = new KoeriRawEventDto(
+                "2026.10.14", "12:00:00", "38.0", "35.0", "10.0",
+                "2.8", "3.1", "3.5", "Test (KONYA)", "İlksel", "line"
+        );
+        assertNotEquals(
+                normalizer.normalize(first).getNormalizedHash(),
+                normalizer.normalize(updatedMl).getNormalizedHash(),
+                "Changing secondary ML magnitude must change KOERI normalizedHash"
+        );
+    }
 }

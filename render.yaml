@@ -4,20 +4,28 @@ services:
     runtime: docker
     plan: free
     region: frankfurt
-    healthCheckPath: /api/v1/status
+    healthCheckPath: /actuator/health
     envVars:
       - key: PORT
         value: 8080
-      - key: SPRING_DATASOURCE_DRIVER
-        value: org.postgresql.Driver
+      - key: JAVA_OPTS
+        value: "-XX:+UseContainerSupport -XX:+UseSerialGC -XX:MaxRAMPercentage=65.0"
+      - key: DB_POOL_MAX_SIZE
+        value: "5"
       - key: AFAD_SYNC_ENABLED
         value: "true"
       - key: AFAD_SYNC_INTERVAL_MS
         value: "600000"
+      - key: APP_RETENTION_ENABLED
+        value: "false"
       - key: APP_SECURITY_SALT
         generateValue: true
       - key: APP_SECURITY_TRUST_X_REAL_IP
         value: "false"
+      - key: APP_SECURITY_TRUST_CF_CONNECTING_IP
+        value: "false"
+      - key: APP_SITE_BASE_URL
+        sync: false
       - key: SPRING_DATASOURCE_URL
         sync: false
       - key: SPRING_DATASOURCE_USERNAME

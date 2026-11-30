@@ -57,9 +57,9 @@ class EarthquakeControllerTest {
                         .param("end", "2026-10-13T00:00:00Z"))
                 .andExpect(status().isOk())
                 .andExpect(header().exists("ETag"))
-                .andExpect(header().string("Cache-Control", "max-age=60, public"))
+                .andExpect(header().string("Cache-Control", "max-age=60, public, stale-while-revalidate=180"))
                 .andExpect(jsonPath("$.items").isArray())
-                .andExpect(jsonPath("$.freshness.source").value("AFAD"))
+                .andExpect(jsonPath("$.freshness.source").value("ALL"))
                 .andExpect(jsonPath("$.page.size").exists())
                 .andReturn();
 
@@ -258,5 +258,129 @@ class EarthquakeControllerTest {
                         .param("place", longPlace))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.title").value("Geçersiz Parametre"));
+    }
+
+    @Autowired
+    private jakarta.persistence.EntityManagerFactory entityManagerFactory;
+
+    @Autowired
+    private com.ag.deprem.service.CacheEvictionService cacheEvictionService;
+
+    @Test
+    void testListEarthquakesAvoidsNPlusOneAndUsesCaffeineCache() throws Exception {
+        // Seed 6 additional events so N+1 would execute >= 8 statements
+        List<AfadRawEventDto> extra = new java.util.ArrayList<>();
+        for (int i = 0; i < 6; i++) {
+            AfadRawEventDto ev = new AfadRawEventDto();
+            ev.setEventId("73900" + i);
+            ev.setDate("2026-10-12T08:0" + i + ":00");
+            ev.setLatitude("38.5");
+            ev.setLongitude("27.5");
+            ev.setDepth("10.0");
+            ev.setMagnitude("2." + (i + 1));
+            ev.setType("ML");
+            ev.setLocation("Manisa");
+            ev.setCountry("Türkiye");
+            extra.add(ev);
+        }
+        ingestionService.ingestAfadEvents(extra);
+        cacheEvictionService.evictAllEarthquakeCaches();
+
+        org.hibernate.stat.Statistics stats = entityManagerFactory
+                .unwrap(org.hibernate.SessionFactory.class)
+                .getStatistics();
+        boolean prevEnabled = stats.isStatisticsEnabled();
+        stats.setStatisticsEnabled(true);
+        try {
+            // Cold call: 1 joined revision+report query + 1 active-matches query (+ optional count query) <= 3 SQL statements
+            stats.clear();
+            mockMvc.perform(get("/api/v1/earthquakes")
+                            .param("start", "2026-10-11T00:00:00Z")
+                            .param("end", "2026-10-13T00:00:00Z"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.items.length()").value(8));
+
+            long coldQueries = stats.getPrepareStatementCount();
+            assertTrue(coldQueries <= 3,
+                    "Expected <= 3 SQL statements (no N+1) for 8 items, got " + coldQueries);
+
+            // Warm call: must hit Caffeine cache with 0 SQL queries
+            stats.clear();
+            mockMvc.perform(get("/api/v1/earthquakes")
+                            .param("start", "2026-10-11T00:00:00Z")
+                            .param("end", "2026-10-13T00:00:00Z"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.items.length()").value(8));
+            assertEquals(0, stats.getPrepareStatementCount(),
+                    "Expected 0 SQL statements on warm Caffeine cache hit");
+
+            // Ingesting a new event must evict the cache automatically
+            AfadRawEventDto newest = new AfadRawEventDto();
+            newest.setEventId("739999");
+            newest.setDate("2026-10-12T09:00:00");
+            newest.setLatitude("38.6");
+            newest.setLongitude("27.6");
+            newest.setDepth("9.0");
+            newest.setMagnitude("3.5");
+            newest.setType("ML");
+            newest.setLocation("İzmir");
+            newest.setCountry("Türkiye");
+            ingestionService.ingestAfadEvents(List.of(newest));
+
+            mockMvc.perform(get("/api/v1/earthquakes")
+                            .param("start", "2026-10-11T00:00:00Z")
+                            .param("end", "2026-10-13T00:00:00Z"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.items.length()").value(9));
+        } finally {
+            stats.setStatisticsEnabled(prevEnabled);
+        }
+    }
+
+    @Test
+    void testPlaceFilterEscapesLikeWildcardsAndCapsWindowAndPage() throws Exception {
+        // '%' and '_' must be matched literally, not as SQL wildcards
+        mockMvc.perform(get("/api/v1/earthquakes")
+                        .param("start", "2026-10-11T00:00:00Z")
+                        .param("end", "2026-10-13T00:00:00Z")
+                        .param("place", "%"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(0));
+
+        // Window exceeding 90 days -> 400
+        mockMvc.perform(get("/api/v1/earthquakes")
+                        .param("start", "2026-01-01T00:00:00Z")
+                        .param("end", "2026-06-01T00:00:00Z"))
+                .andExpect(status().isBadRequest());
+
+        // Page index exceeding 1000 -> 400
+        mockMvc.perform(get("/api/v1/earthquakes")
+                        .param("start", "2026-10-11T00:00:00Z")
+                        .param("end", "2026-10-13T00:00:00Z")
+                        .param("page", "1001"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void testDescendingMagnitudeSortPlacesNullMagnitudesLast() throws Exception {
+        AfadRawEventDto nullMag = new AfadRawEventDto();
+        nullMag.setEventId("739555");
+        nullMag.setDate("2026-10-12T10:00:00");
+        nullMag.setLatitude("38.5");
+        nullMag.setLongitude("27.5");
+        nullMag.setDepth("10.0");
+        nullMag.setMagnitude(null);
+        nullMag.setType(null);
+        nullMag.setLocation("Manisa");
+        nullMag.setCountry("Türkiye");
+        ingestionService.ingestAfadEvents(List.of(nullMag));
+
+        mockMvc.perform(get("/api/v1/earthquakes")
+                        .param("start", "2026-10-11T00:00:00Z")
+                        .param("end", "2026-10-13T00:00:00Z")
+                        .param("sort", "magnitude:desc"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].id").value("afad:731199"))
+                .andExpect(jsonPath("$.items[2].id").value("afad:739555"));
     }
 }

@@ -169,7 +169,7 @@ public class SeoController {
         sb.append("- Batı Anadolu Açılma Rejimi: Ege kıyıları, Gediz, Büyük ve Küçük Menderes graben sistemlerini kapsayan normal fay ağırlıklı sismik bölgedir.\n\n");
         sb.append("## 3. Kurumsal Veri Kaynakları & E-E-A-T Şeffaflığı\n");
         sb.append("- T.C. İçişleri Bakanlığı Afet ve Acil Durum Yönetimi Başkanlığı (AFAD) Deprem Dairesi: https://deprem.afad.gov.tr\n");
-        sb.append("- Boğaziçi Üniversitesi Kandilli Rasathanesi ve Deprem Araştırma Enstitüsü Bölgesel Deprem-Tsunami İzleme ve Değerlendirme Merkezi (KOERI-BDTİM): http://www.koeri.boun.edu.tr\n");
+        sb.append("- Boğaziçi Üniversitesi Kandilli Rasathanesi ve Deprem Araştırma Enstitüsü Bölgesel Deprem-Tsunami İzleme ve Değerlendirme Merkezi (KOERI-BDTİM): https://www.koeri.boun.edu.tr\n");
         sb.append("- Bu platform bağımsız bir kamu bilgilendirme aracıdır. Resmi acil durum yönlendirmeleri için AFAD'ın duyuruları esastır.\n\n");
         sb.append("## 4. Tüm Şehir Sayfaları Listesi\n");
         for (String slug : TURKISH_PROVINCE_SLUGS) {
@@ -200,41 +200,21 @@ public class SeoController {
             return baseUrl.replaceAll("/+$", "");
         }
 
-        String proto = request.getHeader("X-Forwarded-Proto");
-        if (proto == null || proto.isBlank() || (!"http".equalsIgnoreCase(proto) && !"https".equalsIgnoreCase(proto))) {
-            proto = request.getScheme();
-            if (proto == null || (!"http".equalsIgnoreCase(proto) && !"https".equalsIgnoreCase(proto))) {
-                proto = "https";
-            }
+        // Never trust client-spoofable X-Forwarded-Host when app.site.base-url is unset.
+        String proto = request.getScheme();
+        if (proto == null || (!"http".equalsIgnoreCase(proto) && !"https".equalsIgnoreCase(proto))) {
+            proto = "https";
         }
-        proto = proto.toLowerCase();
+        proto = proto.toLowerCase(java.util.Locale.ROOT);
 
-        String host = request.getHeader("X-Forwarded-Host");
-        if (host == null || host.isBlank()) {
-            host = request.getHeader("Host");
-        }
-        if (host == null || host.isBlank()) {
-            host = request.getServerName();
-            int port = request.getServerPort();
-            if (port != 80 && port != 443 && port > 0) {
-                host = host + ":" + port;
-            }
+        String host = request.getServerName();
+        int port = request.getServerPort();
+        if (host == null || !host.matches("^[a-zA-Z0-9.-]+$")) {
+            host = "localhost";
+            port = 8080;
         }
 
-        if (host != null && host.contains(",")) {
-            host = host.split(",")[0].trim();
-        }
-
-        if (host == null || !host.matches("^[a-zA-Z0-9.-]+(:[0-9]{1,5})?$")) {
-            host = "localhost:8080";
-        }
-
-        if (host.endsWith(":80") && "http".equalsIgnoreCase(proto)) {
-            host = host.substring(0, host.length() - 3);
-        } else if (host.endsWith(":443") && "https".equalsIgnoreCase(proto)) {
-            host = host.substring(0, host.length() - 4);
-        }
-
-        return proto + "://" + host;
+        boolean defaultPort = ("http".equals(proto) && port == 80) || ("https".equals(proto) && port == 443) || port <= 0;
+        return defaultPort ? (proto + "://" + host) : (proto + "://" + host + ":" + port);
     }
 }

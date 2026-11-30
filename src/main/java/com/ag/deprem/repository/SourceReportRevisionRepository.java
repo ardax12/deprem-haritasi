@@ -3,6 +3,8 @@ package com.ag.deprem.repository;
 import com.ag.deprem.model.entity.SourceReportRevision;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.domain.Specification;
+import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Query;
@@ -17,6 +19,10 @@ import java.util.UUID;
 @Repository
 public interface SourceReportRevisionRepository extends JpaRepository<SourceReportRevision, UUID>, JpaSpecificationExecutor<SourceReportRevision> {
 
+    @Override
+    @EntityGraph(attributePaths = "sourceReport")
+    Page<SourceReportRevision> findAll(Specification<SourceReportRevision> spec, Pageable pageable);
+
     List<SourceReportRevision> findBySourceReportIdOrderByRevisionNumberDesc(UUID sourceReportId);
 
     Optional<SourceReportRevision> findFirstBySourceReportIdOrderByRevisionNumberDesc(UUID sourceReportId);
@@ -26,6 +32,9 @@ public interface SourceReportRevisionRepository extends JpaRepository<SourceRepo
 
     @Query("SELECT r FROM SourceReportRevision r JOIN FETCH r.sourceReport WHERE r.id = r.sourceReport.currentRevisionId AND r.occurredAt >= :start AND r.occurredAt < :end ORDER BY r.occurredAt ASC")
     List<SourceReportRevision> findAllCurrentRevisionsBetween(@Param("start") Instant start, @Param("end") Instant end);
+
+    @Query("SELECT r FROM SourceReportRevision r JOIN FETCH r.sourceReport WHERE r.id = r.sourceReport.currentRevisionId AND r.occurredAt >= :start AND r.occurredAt <= :end ORDER BY r.occurredAt ASC")
+    List<SourceReportRevision> findAllCurrentRevisionsInclusiveBetween(@Param("start") Instant start, @Param("end") Instant end);
 
     @Query("SELECT r FROM SourceReportRevision r JOIN FETCH r.sourceReport sr WHERE r.id = sr.currentRevisionId AND sr.source = :source AND r.occurredAt >= :start AND r.occurredAt <= :end")
     List<SourceReportRevision> findCurrentRevisionsBySourceBetween(@Param("source") String source, @Param("start") Instant start, @Param("end") Instant end);

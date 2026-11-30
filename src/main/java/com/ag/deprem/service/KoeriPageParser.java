@@ -21,6 +21,10 @@ public class KoeriPageParser {
     private static final Pattern EVENT_LINE_PATTERN = Pattern.compile(
             "^(\\d{4}\\.\\d{2}\\.\\d{2})\\s+(\\d{2}:\\d{2}:\\d{2})\\s+([\\d\\.\\-]+)\\s+([\\d\\.\\-]+)\\s+([\\d\\.\\-]+)\\s+([\\d\\.\\-]+)\\s+([\\d\\.\\-]+)\\s+([\\d\\.\\-]+)\\s+(.*)$"
     );
+    private static final Pattern QUALITY_ANCHOR_PATTERN = Pattern.compile(
+            "^(.*?)\\s+((?:[İIıi]lksel|Revize(?:\\s+Edilmi[şs])?|REV[İIıi]?ZE\\d*(?:\\s+\\([^)]*\\))?))\\s*$",
+            Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE
+    );
 
     public static class ParseResult {
         private final List<KoeriRawEventDto> events;
@@ -94,15 +98,20 @@ public class KoeriPageParser {
                 String location;
                 String quality;
 
-                // Split remaining into Location and Solution Quality
-                // Check if fixed column layout applies: in lst0.asp, quality is separated by 2 or more spaces or at col >= 121
-                String[] parts = remaining.split("\\s{2,}");
-                if (parts.length >= 2) {
-                    location = String.join(" ", Arrays.copyOfRange(parts, 0, parts.length - 1)).trim();
-                    quality = parts[parts.length - 1].trim();
+                Matcher qualityMatcher = QUALITY_ANCHOR_PATTERN.matcher(remaining);
+                if (qualityMatcher.matches()) {
+                    location = qualityMatcher.group(1).trim();
+                    quality = qualityMatcher.group(2).trim();
                 } else {
-                    location = remaining;
-                    quality = null;
+                    // Fallback: fixed column layout separates quality by 2 or more spaces
+                    String[] parts = remaining.split("\\s{2,}");
+                    if (parts.length >= 2) {
+                        location = String.join(" ", Arrays.copyOfRange(parts, 0, parts.length - 1)).trim();
+                        quality = parts[parts.length - 1].trim();
+                    } else {
+                        location = remaining;
+                        quality = null;
+                    }
                 }
 
                 KoeriRawEventDto dto = new KoeriRawEventDto(

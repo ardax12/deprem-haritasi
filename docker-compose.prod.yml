@@ -1,11 +1,21 @@
 services:
   # ----------------------------------------------------
-  # PostgreSQL Database Container
+  # PostgreSQL 16 Database Container (ARM64 / AMD64)
   # ----------------------------------------------------
   postgres:
     image: postgres:16-alpine
     container_name: deprem_postgres
     restart: unless-stopped
+    command:
+      - postgres
+      - -c
+      - shared_buffers=256MB
+      - -c
+      - effective_cache_size=768MB
+      - -c
+      - work_mem=4MB
+      - -c
+      - max_connections=50
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-depremdb}
       POSTGRES_USER: ${POSTGRES_USER:-deprem_app}
@@ -18,6 +28,11 @@ services:
       timeout: 5s
       retries: 5
       start_period: 15s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     networks:
       - deprem_net
 
@@ -38,6 +53,7 @@ services:
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-depremdb}
       SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-deprem_app}
       SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:?Database password must be set in .env}
+      DB_POOL_MAX_SIZE: ${DB_POOL_MAX_SIZE:-10}
       AFAD_SYNC_ENABLED: ${AFAD_SYNC_ENABLED:-true}
       AFAD_SYNC_INTERVAL_MS: ${AFAD_SYNC_INTERVAL_MS:-300000}
       AFAD_SYNC_WINDOW_HOURS: ${AFAD_SYNC_WINDOW_HOURS:-24}
@@ -52,17 +68,30 @@ services:
       APP_ARCHIVE_AUTO_EXPORT: ${APP_ARCHIVE_AUTO_EXPORT:-true}
       APP_SECURITY_SALT: ${APP_SECURITY_SALT:?Felt report salt must be set in .env}
       APP_SECURITY_TRUST_X_REAL_IP: "${APP_SECURITY_TRUST_X_REAL_IP:-true}"
+      APP_SECURITY_TRUST_CF_CONNECTING_IP: "${APP_SECURITY_TRUST_CF_CONNECTING_IP:-false}"
+      APP_SECURITY_FELT_RATE_LIMIT_PER_MINUTE: ${APP_SECURITY_FELT_RATE_LIMIT_PER_MINUTE:-10}
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-https://localhost}
-      JAVA_OPTS: "-XX:+UseContainerSupport -XX:MaxRAMPercentage=75.0"
+      JAVA_OPTS: ${JAVA_OPTS:--XX:+UseContainerSupport -XX:MaxRAMPercentage=75.0}
     volumes:
       - archive_data:/app/archive
     expose:
       - "8080"
+    healthcheck:
+      test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://localhost:8080/actuator/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     networks:
       - deprem_net
 
   # ----------------------------------------------------
-  # Nginx Reverse Proxy with Rate Limiting & SSL
+  # Nginx Reverse Proxy with Micro-Cache, Rate Limiting & SSL
   # ----------------------------------------------------
   nginx:
     image: nginx:alpine
@@ -74,10 +103,18 @@ services:
     volumes:
       - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
       - ./nginx/conf.d:/etc/nginx/conf.d:ro
+      - ./nginx/snippets:/etc/nginx/snippets:ro
       - ./nginx/ssl:/etc/nginx/ssl:ro
       - certbot_challenge:/var/www/certbot:ro
+      - nginx_cache:/var/cache/nginx
     depends_on:
-      - app
+      app:
+        condition: service_healthy
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     networks:
       - deprem_net
 
@@ -87,6 +124,8 @@ volumes:
   certbot_challenge:
     driver: local
   archive_data:
+    driver: local
+  nginx_cache:
     driver: local
 
 networks:

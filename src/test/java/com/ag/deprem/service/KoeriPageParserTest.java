@@ -94,4 +94,13 @@ class KoeriPageParserTest {
         assertEquals("SÖĞÜTLÜ-ŞEHİTKAMİL (GAZİANTEP)", result.getEvents().get(0).getLocation());
         assertEquals("İlksel", result.getEvents().get(0).getSolutionQuality());
     }
+
+    @Test
+    void testParseAnchoredQualityWithSingleSpace() {
+        String singleSpaceRevize = "2026.10.14 14:39:40  37.1263   35.0497       11.2      -.-  2.1  -.-   VERY-LONG-DISTRICT-NAME (KAHRAMANMARAS) REVIZE01 (2026.10.14 14:55:00)\n";
+        KoeriPageParser.ParseResult result = parser.parse(singleSpaceRevize);
+        assertEquals(1, result.getEvents().size());
+        assertEquals("VERY-LONG-DISTRICT-NAME (KAHRAMANMARAS)", result.getEvents().get(0).getLocation());
+        assertEquals("REVIZE01 (2026.10.14 14:55:00)", result.getEvents().get(0).getSolutionQuality());
+    }
 }

@@ -117,7 +117,12 @@ public class AfadDataNormalizer {
         String trimmed = dateStr.trim();
         try {
             if (trimmed.contains("T")) {
-                return LocalDateTime.parse(trimmed, ISO_FORMATTER).toInstant(ZoneOffset.UTC);
+                // Support ISO timestamps with explicit Z or numeric offset (+00:00, +03:00, etc.)
+                try {
+                    return java.time.OffsetDateTime.parse(trimmed).toInstant();
+                } catch (DateTimeParseException ignored) {
+                    return LocalDateTime.parse(trimmed, ISO_FORMATTER).toInstant(ZoneOffset.UTC);
+                }
             } else {
                 return LocalDateTime.parse(trimmed, SPACE_FORMATTER).toInstant(ZoneOffset.UTC);
             }
@@ -159,7 +164,7 @@ public class AfadDataNormalizer {
     }
 
     private String computeNormalizedHash(NormalizedReportDto dto) {
-        String data = String.format("%s|%s|%s|%s|%s|%s|%s|%s",
+        String data = String.format("%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s",
                 dto.getSourceEventId(),
                 dto.getOccurredAt(),
                 dto.getLatitude(),
@@ -167,7 +172,11 @@ public class AfadDataNormalizer {
                 dto.getDepthKm(),
                 dto.getMagnitudeValue(),
                 dto.getMagnitudeType(),
-                dto.getLocationText());
+                dto.getLocationText(),
+                dto.getCountry(),
+                dto.getProvince(),
+                dto.getDistrict(),
+                dto.getNeighborhood());
         return sha256Hex(data);
     }
 

@@ -94,4 +94,21 @@ class SeoControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(forwardedUrl("/index.html"));
     }
+
+    @Test
+    void ignoresSpoofedXForwardedHostHeader() throws Exception {
+        mockMvc.perform(get("/sitemap.xml").header("X-Forwarded-Host", "evil.example"))
+                .andExpect(status().isOk())
+                .andExpect(content().string(org.hamcrest.Matchers.not(containsString("evil.example"))));
+
+        mockMvc.perform(get("/robots.txt").header("X-Forwarded-Host", "evil.example"))
+                .andExpect(status().isOk())
+                .andExpect(content().string(org.hamcrest.Matchers.not(containsString("evil.example"))));
+    }
+
+    @Test
+    void actuatorMetricsIsNotPubliclyExposed() throws Exception {
+        mockMvc.perform(get("/actuator/metrics"))
+                .andExpect(status().isNotFound());
+    }
 }

@@ -34,12 +34,9 @@ public class AfadApiClient {
 
     private final RestClient restClient;
     private final String afadApiUrl;
-    private final SourceStatusTracker statusTracker;
 
-    public AfadApiClient(@Value("${afad.api.url:https://deprem.afad.gov.tr/apiv2/event/filter}") String afadApiUrl,
-                         SourceStatusTracker statusTracker) {
+    public AfadApiClient(@Value("${afad.api.url:https://deprem.afad.gov.tr/apiv2/event/filter}") String afadApiUrl) {
         this.afadApiUrl = afadApiUrl;
-        this.statusTracker = statusTracker;
 
         SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
         requestFactory.setConnectTimeout(Duration.ofSeconds(10));
@@ -51,9 +48,6 @@ public class AfadApiClient {
     }
 
     public List<AfadRawEventDto> fetchEvents(Instant start, Instant end) {
-        Instant now = Instant.now();
-        statusTracker.recordAttempt(now);
-
         String startStr = AFAD_DATE_FORMAT.format(start);
         String endStr = AFAD_DATE_FORMAT.format(end);
 
@@ -71,7 +65,6 @@ public class AfadApiClient {
                     events = Collections.emptyList();
                 }
 
-                statusTracker.recordSuccess(now);
                 log.info("Successfully fetched {} events from AFAD (attempt {})", events.size(), attempt);
                 return events;
             } catch (Exception e) {
@@ -90,7 +83,6 @@ public class AfadApiClient {
         }
 
         String errorMsg = lastException != null ? lastException.getMessage() : "Unknown AFAD error";
-        statusTracker.recordFailure(now, errorMsg);
         log.error("All {} attempts to fetch from AFAD failed for interval [{} to {}]: {}",
                 MAX_RETRIES, startStr, endStr, errorMsg);
         throw new AfadApiException("AFAD API bağlantı hatası: " + errorMsg, lastException);

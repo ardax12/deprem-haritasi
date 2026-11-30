@@ -12,7 +12,7 @@ public class ArchiveManifest {
     @Column(name = "id", nullable = false)
     private UUID id;
 
-    @Column(name = "archive_version", nullable = false, length = 32)
+    @Column(name = "archive_version", nullable = false, length = 32, unique = true)
     private String archiveVersion;
 
     @Column(name = "start_at", nullable = false)

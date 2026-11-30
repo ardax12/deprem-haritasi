@@ -91,10 +91,79 @@ public class GlobalExceptionHandler {
         return problem;
     }
 
+    @ExceptionHandler(org.springframework.dao.DataIntegrityViolationException.class)
+    public ProblemDetail handleDataIntegrityViolation(org.springframework.dao.DataIntegrityViolationException e) {
+        log.warn("Data integrity violation: {}", e.getMostSpecificCause().getMessage());
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(
+                HttpStatus.CONFLICT,
+                "Bu kayıt zaten mevcut veya veri bütünlüğü kuralıyla çakışıyor."
+        );
+        problem.setTitle("Kayıt Çakışması");
+        problem.setType(URI.create("urn:deprem:conflict"));
+        return problem;
+    }
+
+    @ExceptionHandler(com.ag.deprem.service.FeltReportRateLimiter.RateLimitExceededException.class)
+    public ResponseEntity<ProblemDetail> handleRateLimitExceeded(
+            com.ag.deprem.service.FeltReportRateLimiter.RateLimitExceededException e) {
+        log.warn("Rate limit exceeded: {}", e.getMessage());
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.TOO_MANY_REQUESTS, e.getMessage());
+        problem.setTitle("Çok Fazla İstek");
+        problem.setType(URI.create("urn:deprem:rate-limit-exceeded"));
+        return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+                .header(HttpHeaders.RETRY_AFTER, String.valueOf(e.getRetryAfterSeconds()))
+                .body(problem);
+    }
+
+    @ExceptionHandler(org.springframework.web.HttpRequestMethodNotSupportedException.class)
+    public ProblemDetail handleMethodNotSupported(org.springframework.web.HttpRequestMethodNotSupportedException e) {
+        log.warn("HTTP method not supported: {}", e.getMethod());
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(
+                HttpStatus.METHOD_NOT_ALLOWED,
+                "Bu uç nokta için '" + e.getMethod() + "' yöntemi desteklenmiyor."
+        );
+        problem.setTitle("Desteklenmeyen HTTP Yöntemi");
+        problem.setType(URI.create("urn:deprem:method-not-allowed"));
+        return problem;
+    }
+
+    @ExceptionHandler(org.springframework.web.HttpMediaTypeNotSupportedException.class)
+    public ProblemDetail handleMediaTypeNotSupported(org.springframework.web.HttpMediaTypeNotSupportedException e) {
+        log.warn("Unsupported media type: {}", e.getContentType());
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(
+                HttpStatus.UNSUPPORTED_MEDIA_TYPE,
+                "Desteklenmeyen içerik türü: " + e.getContentType()
+        );
+        problem.setTitle("Desteklenmeyen İçerik Türü");
+        problem.setType(URI.create("urn:deprem:unsupported-media-type"));
+        return problem;
+    }
+
+    @ExceptionHandler(org.springframework.web.bind.MissingPathVariableException.class)
+    public ProblemDetail handleMissingPathVariable(org.springframework.web.bind.MissingPathVariableException e) {
+        log.warn("Missing path variable: {}", e.getVariableName());
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(
+                HttpStatus.BAD_REQUEST,
+                "Zorunlu yol parametresi eksik: '" + e.getVariableName() + "'"
+        );
+        problem.setTitle("Eksik Parametre");
+        problem.setType(URI.create("urn:deprem:missing-parameter"));
+        return problem;
+    }
+
     @ExceptionHandler(AfadApiClient.AfadApiException.class)
     public ProblemDetail handleAfadOutage(AfadApiClient.AfadApiException e) {
         log.error("AFAD service outage: {}", e.getMessage());
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.SERVICE_UNAVAILABLE, "AFAD veri kaynağına şu anda ulaşılamıyor. Lütfen daha sonra tekrar deneyin.");
+        problem.setTitle("Kaynak Servis Kesintisi");
+        problem.setType(URI.create("urn:deprem:upstream-outage"));
+        return problem;
+    }
+
+    @ExceptionHandler(com.ag.deprem.service.KoeriApiClient.KoeriApiException.class)
+    public ProblemDetail handleKoeriOutage(com.ag.deprem.service.KoeriApiClient.KoeriApiException e) {
+        log.error("KOERI service outage: {}", e.getMessage());
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.SERVICE_UNAVAILABLE, "Kandilli Rasathanesi (KOERI) veri kaynağına şu anda ulaşılamıyor. Lütfen daha sonra tekrar deneyin.");
         problem.setTitle("Kaynak Servis Kesintisi");
         problem.setType(URI.create("urn:deprem:upstream-outage"));
         return problem;
