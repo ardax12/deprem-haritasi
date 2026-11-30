@@ -15,11 +15,11 @@ services:
       - key: AFAD_SYNC_ENABLED
         value: "true"
       - key: AFAD_SYNC_INTERVAL_MS
-        value: "600000"
+        value: "120000"
       - key: KOERI_SYNC_ENABLED
         value: "true"
       - key: KOERI_SYNC_INTERVAL_MS
-        value: "600000"
+        value: "180000"
       - key: APP_RETENTION_ENABLED
         value: "false"
       - key: APP_SECURITY_SALT

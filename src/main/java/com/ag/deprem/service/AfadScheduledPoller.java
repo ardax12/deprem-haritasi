@@ -38,8 +38,8 @@ public class AfadScheduledPoller {
         this.windowDuration = Duration.ofHours(windowHours);
     }
 
-    // Run every 10 minutes (600,000 ms) with initial delay of 5 seconds
-    @Scheduled(fixedDelayString = "${afad.sync.interval-ms:600000}", initialDelay = 5000)
+    // Run every 2 minutes (120,000 ms) with initial delay of 5 seconds
+    @Scheduled(fixedDelayString = "${afad.sync.interval-ms:120000}", initialDelay = 5000)
     public void pollRecentEvents() {
         if (!isPolling.compareAndSet(false, true)) {
             log.warn("AFAD sync poller is already running in another thread, skipping execution.");

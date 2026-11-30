@@ -36,7 +36,7 @@ public class KoeriScheduledPoller {
         this.cacheEvictionService = cacheEvictionService;
     }
 
-    @Scheduled(fixedDelayString = "${koeri.sync.interval-ms:600000}", initialDelayString = "${koeri.sync.initial-delay-ms:15000}")
+    @Scheduled(fixedDelayString = "${koeri.sync.interval-ms:180000}", initialDelayString = "${koeri.sync.initial-delay-ms:15000}")
     public void pollRecentEvents() {
         if (!isPolling.compareAndSet(false, true)) {
             log.warn("KOERI sync poller is already running in another thread, skipping execution.");
