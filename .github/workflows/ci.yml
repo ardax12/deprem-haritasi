@@ -6,6 +6,10 @@ on:
   pull_request:
     branches: [ "main" ]
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   backend-test:
     name: Backend Build & Tests
@@ -45,6 +49,13 @@ jobs:
         working-directory: frontend
         run: npm ci
 
+      - name: Verify Turkish GeoJSON UTF-8 Integrity
+        run: |
+          if grep -q '?' frontend/src/assets/turkey-faults.json; then
+            echo "ERROR: Corrupted '?' character detected in frontend/src/assets/turkey-faults.json"
+            exit 1
+          fi
+
       - name: Lint Frontend
         working-directory: frontend
         run: npm run lint
@@ -52,3 +63,8 @@ jobs:
       - name: Build Frontend
         working-directory: frontend
         run: npm run build
+
+      - name: Verify Static Build Output
+        run: |
+          test -f src/main/resources/static/index.html
+          test -f src/main/resources/static/404.html

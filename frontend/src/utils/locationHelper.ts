@@ -23,7 +23,7 @@ export function parseItemLocation(item: EarthquakeItem): ParsedLocation {
       isOffshore,
       isLake,
       isCrossBorder,
-      environment: isLake ? 'lake' : (item.environment as any) || 'land',
+      environment: isLake ? 'lake' : isOffshore ? 'offshore' : isCrossBorder ? 'cross_border' : 'land',
       displayTitle: item.displayLocation,
       region: item.place?.split('-')[0]?.trim() || item.province || 'Bölge',
       nearestSettlement: item.nearestSettlement ?? null,

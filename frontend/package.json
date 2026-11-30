@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "build:sync": "tsc -b && vite build && powershell -Command \"Copy-Item -Path ../src/main/resources/static/* -Destination ../build/resources/main/static -Recurse -Force -ErrorAction SilentlyContinue\"",
-    "lint": "oxlint",
+    "lint": "oxlint --deny-warnings",
     "preview": "vite preview"
   },
   "dependencies": {

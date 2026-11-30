@@ -731,6 +731,7 @@ export const EarthquakeMap: React.FC<EarthquakeMapProps> = ({
     const map = mapRef.current;
     if (!map || !styleReadyRef.current) return;
 
+    itemsRef.current = items;
     const source = map.getSource('earthquakes') as GeoJSONSource | undefined;
     if (source) {
       source.setData(getGeoJSONCollection());

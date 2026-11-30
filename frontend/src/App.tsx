@@ -225,18 +225,7 @@ export function App() {
     setError(null);
   }
 
-  const [refreshTrigger, setRefreshTrigger] = useState<number>(0);
-
-  const refreshData = useCallback(() => {
-    lastRefreshAtRef.current = Date.now();
-    setLoading(true);
-    setLoadingMore(false);
-    setError(null);
-    setRefreshTrigger((prev) => prev + 1);
-  }, []);
-
-  // Fetch first page whenever filters or refresh trigger change
-  useEffect(() => {
+  const executeFetch = useCallback((activeFilters: FilterParams) => {
     let ignore = false;
     abortControllerRef.current?.abort();
     loadMoreAbortRef.current?.abort();
@@ -245,12 +234,12 @@ export function App() {
     abortControllerRef.current = controller;
     const requestId = ++activeRequestIdRef.current;
 
-    const timeWindow = computeTimeWindow(filters.timeRange);
+    const timeWindow = computeTimeWindow(activeFilters.timeRange);
     currentTimeWindowRef.current = timeWindow;
-    const filterKey = getFilterCacheKey(filters);
+    const filterKey = getFilterCacheKey(activeFilters);
     lastRefreshAtRef.current = Date.now();
 
-    fetchEarthquakes(filters, 0, timeWindow, controller.signal)
+    fetchEarthquakes(activeFilters, 0, timeWindow, controller.signal)
       .then((response) => {
         if (ignore || requestId !== activeRequestIdRef.current) return;
         const loadedItems = [...response.items];
@@ -314,7 +303,17 @@ export function App() {
       ignore = true;
       controller.abort();
     };
-  }, [filters, refreshTrigger]);
+  }, []);
+
+  const refreshData = useCallback(() => {
+    setLoading(true);
+    setLoadingMore(false);
+    setError(null);
+    executeFetch(filters);
+  }, [executeFetch, filters]);
+
+  // Fetch first page whenever filters change
+  useEffect(() => executeFetch(filters), [executeFetch, filters]);
 
   // Periodic 5-minute auto-refresh (only when tab is visible and online, with cooldown)
   useEffect(() => {
@@ -342,9 +341,10 @@ export function App() {
     };
   }, [refreshData]);
 
-  // Cancel any in-flight load-more request on unmount
+  // Cancel any in-flight requests on unmount
   useEffect(() => {
     return () => {
+      abortControllerRef.current?.abort();
       loadMoreAbortRef.current?.abort();
     };
   }, []);

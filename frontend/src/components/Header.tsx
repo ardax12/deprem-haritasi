@@ -15,6 +15,13 @@ interface HeaderProps {
   isOnline?: boolean;
 }
 
+function formatLastFetch(isoStr?: string | null): string {
+  const tsi = formatTsiTime(isoStr);
+  if (tsi === 'Bilinmiyor') return tsi;
+  const utc = formatUtcTime(isoStr);
+  return utc ? `${tsi} (${utc})` : tsi;
+}
+
 export const Header: React.FC<HeaderProps> = ({
   freshness,
   itemsCount,
@@ -57,13 +64,6 @@ export const Header: React.FC<HeaderProps> = ({
     }
   };
 
-  const formatLastFetch = (isoStr?: string | null) => {
-    const tsi = formatTsiTime(isoStr);
-    if (tsi === 'Bilinmiyor') return tsi;
-    const utc = formatUtcTime(isoStr);
-    return utc ? `${tsi} (${utc})` : tsi;
-  };
-
   const countDisplay = itemsCount !== undefined && totalCount > itemsCount
     ? `${itemsCount} / ${totalCount}`
     : `${totalCount}`;
@@ -71,7 +71,7 @@ export const Header: React.FC<HeaderProps> = ({
   return (
     <header className="app-header">
       {!disclaimerDismissed && (
-        <div className="header-disclaimer-banner" role="region" aria-label="Resmi Bilgilendirme Notu">
+        <section className="header-disclaimer-banner" aria-label="Resmi Bilgilendirme Notu">
           <span className="disclaimer-icon"><IconInfo size={14} /></span>
           <span className="disclaimer-text">
             <strong>Bilgilendirme Notu:</strong> Bağımsız açık veri izleme aracıdır; resmi acil durum hizmeti değildir. Veriler{' '}
@@ -91,7 +91,7 @@ export const Header: React.FC<HeaderProps> = ({
           >
             ✕
           </button>
-        </div>
+        </section>
       )}
 
       <div className="header-main">

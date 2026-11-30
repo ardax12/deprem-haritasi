@@ -11,6 +11,13 @@ interface FeltSummaryCardProps {
   onWizardOpenChange?: (open: boolean) => void;
 }
 
+function getIntensityBadgeClass(intensity: number): string {
+  if (intensity < 2.5) return 'felt-badge-low';
+  if (intensity < 4.5) return 'felt-badge-moderate';
+  if (intensity < 6.0) return 'felt-badge-strong';
+  return 'felt-badge-violent';
+}
+
 export const FeltSummaryCard: React.FC<FeltSummaryCardProps> = ({ item, onWizardOpenChange }) => {
   const [summary, setSummary] = useState<FeltReportSummary | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
@@ -48,13 +55,6 @@ export const FeltSummaryCard: React.FC<FeltSummaryCardProps> = ({ item, onWizard
   const handleWizardSuccess = (newSummary: FeltReportSummary) => {
     setSummary(newSummary);
     setWizardState(false);
-  };
-
-  const getIntensityBadgeClass = (intensity: number) => {
-    if (intensity < 2.5) return 'felt-badge-low';
-    if (intensity < 4.5) return 'felt-badge-moderate';
-    if (intensity < 6.0) return 'felt-badge-strong';
-    return 'felt-badge-violent';
   };
 
   const provinceListId = `felt-provinces-${item.id.replace(/[^a-zA-Z0-9_-]/g, '')}`;
