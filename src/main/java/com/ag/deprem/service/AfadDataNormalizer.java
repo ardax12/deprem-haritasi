@@ -21,6 +21,11 @@ public class AfadDataNormalizer {
 
     private static final Logger log = LoggerFactory.getLogger(AfadDataNormalizer.class);
 
+    private static final int MAX_SOURCE_EVENT_ID_LENGTH = 64;
+    private static final int MAX_MAGNITUDE_TYPE_LENGTH = 16;
+    private static final int MAX_LOCATION_TEXT_LENGTH = 512;
+    private static final int MAX_ADMIN_NAME_LENGTH = 128;
+
     private static final DateTimeFormatter ISO_FORMATTER = DateTimeFormatter.ISO_LOCAL_DATE_TIME;
     private static final DateTimeFormatter SPACE_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
@@ -36,6 +41,11 @@ public class AfadDataNormalizer {
         if (dto.getSourceEventId() == null || dto.getSourceEventId().isBlank()) {
             dto.setValid(false);
             dto.getDataQualityNotes().add("Missing event ID");
+            return dto;
+        }
+        if (dto.getSourceEventId().length() > MAX_SOURCE_EVENT_ID_LENGTH) {
+            dto.setValid(false);
+            dto.getDataQualityNotes().add("Event ID exceeds maximum length (" + MAX_SOURCE_EVENT_ID_LENGTH + ")");
             return dto;
         }
 
@@ -73,7 +83,7 @@ public class AfadDataNormalizer {
             dto.getDataQualityNotes().add("Missing or unparseable magnitude");
         }
         dto.setMagnitudeValue(magnitude);
-        String magType = cleanText(raw.getType());
+        String magType = truncate(cleanText(raw.getType()), MAX_MAGNITUDE_TYPE_LENGTH);
         dto.setMagnitudeType(magType);
         if (magType != null && magnitude != null) {
             if ("MW".equalsIgnoreCase(magType)) {
@@ -91,11 +101,11 @@ public class AfadDataNormalizer {
         }
         dto.setDepthKm(depth);
 
-        dto.setLocationText(cleanText(raw.getLocation()));
-        dto.setCountry(cleanText(raw.getCountry()));
-        dto.setProvince(cleanText(raw.getProvince()));
-        dto.setDistrict(cleanText(raw.getDistrict()));
-        dto.setNeighborhood(cleanText(raw.getNeighborhood()));
+        dto.setLocationText(truncate(cleanText(raw.getLocation()), MAX_LOCATION_TEXT_LENGTH));
+        dto.setCountry(truncate(cleanText(raw.getCountry()), MAX_ADMIN_NAME_LENGTH));
+        dto.setProvince(truncate(cleanText(raw.getProvince()), MAX_ADMIN_NAME_LENGTH));
+        dto.setDistrict(truncate(cleanText(raw.getDistrict()), MAX_ADMIN_NAME_LENGTH));
+        dto.setNeighborhood(truncate(cleanText(raw.getNeighborhood()), MAX_ADMIN_NAME_LENGTH));
 
         dto.setIsEventUpdate(Boolean.TRUE.equals(raw.getIsEventUpdate()));
         if (raw.getLastUpdateDate() != null) {
@@ -137,7 +147,8 @@ public class AfadDataNormalizer {
             return null;
         }
         try {
-            return Double.parseDouble(str.trim().replace(",", "."));
+            double value = Double.parseDouble(str.trim().replace(",", "."));
+            return Double.isFinite(value) ? value : null;
         } catch (NumberFormatException e) {
             return null;
         }
@@ -153,6 +164,13 @@ public class AfadDataNormalizer {
         }
         // Basic HTML entity and tag stripping for security
         return trimmed.replaceAll("<[^>]*>", "").replaceAll("&[a-zA-Z]+;", " ");
+    }
+
+    private static String truncate(String value, int maxLength) {
+        if (value == null || value.length() <= maxLength) {
+            return value;
+        }
+        return value.substring(0, maxLength).trim();
     }
 
     private String computeRawHash(AfadRawEventDto raw) {

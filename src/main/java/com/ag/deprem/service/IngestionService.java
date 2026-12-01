@@ -195,6 +195,9 @@ public class IngestionService {
             }
         }
 
+        List<SourceReport> reportsToSave = new ArrayList<>();
+        List<SourceReportRevision> revisionsToSave = new ArrayList<>();
+
         for (NormalizedReportDto dto : reports) {
             summary.total++;
             if (dto == null || !dto.isValid()) {
@@ -205,6 +208,9 @@ public class IngestionService {
             SourceReport existing = existingByEventId.get(dto.getSourceEventId());
 
             if (existing == null && "KOERI".equalsIgnoreCase(dto.getSource()) && Boolean.TRUE.equals(dto.getIsEventUpdate())) {
+                if (!reportsToSave.isEmpty() || !revisionsToSave.isEmpty()) {
+                    flushPendingBatch(reportsToSave, revisionsToSave);
+                }
                 Optional<SourceReport> resolvedOpt = resolveExistingKoeriReport(dto);
                 if (resolvedOpt.isPresent()) {
                     existing = resolvedOpt.get();
@@ -229,8 +235,8 @@ public class IngestionService {
                 SourceReportRevision revision = createRevision(report, dto, 1, now);
                 report.setCurrentRevisionId(revision.getId());
 
-                sourceReportRepository.save(report);
-                revisionRepository.save(revision);
+                reportsToSave.add(report);
+                revisionsToSave.add(revision);
                 existingByEventId.put(report.getSourceEventId(), report);
                 latestRevisionByReportId.put(report.getId(), revision);
                 summary.inserted++;
@@ -267,8 +273,8 @@ public class IngestionService {
                         existing.setSourceUpdatedAt(dto.getSourceUpdatedAt());
                     }
 
-                    sourceReportRepository.save(existing);
-                    revisionRepository.save(newRevision);
+                    reportsToSave.add(existing);
+                    revisionsToSave.add(newRevision);
                     latestRevisionByReportId.put(existing.getId(), newRevision);
                     summary.updated++;
 
@@ -279,20 +285,22 @@ public class IngestionService {
             }
         }
 
+        if (!reportsToSave.isEmpty() || !revisionsToSave.isEmpty()) {
+            flushPendingBatch(reportsToSave, revisionsToSave);
+        }
+
         boolean dataChanged = summary.inserted > 0 || summary.updated > 0;
         if (!matchingActions.isEmpty() || dataChanged) {
             Runnable postCommit = () -> {
-                if (dataChanged) {
-                    cacheEvictionService.evictAllEarthquakeCaches();
-                }
-                matchingActions.forEach((reportId, action) -> {
-                    try {
-                        action.run();
-                    } catch (Exception e) {
-                        log.warn("Matching failed for report {}: {}", reportId, e.getMessage());
-                    }
-                });
-                if (!matchingActions.isEmpty()) {
+                try {
+                    matchingActions.forEach((reportId, action) -> {
+                        try {
+                            action.run();
+                        } catch (Exception e) {
+                            log.warn("Matching failed for report {}: {}", reportId, e.getMessage());
+                        }
+                    });
+                } finally {
                     cacheEvictionService.evictAllEarthquakeCaches();
                 }
                 if (!notifiableUrls.isEmpty()) {
@@ -361,6 +369,17 @@ public class IngestionService {
         return bestMatch != null ? Optional.of(bestMatch.getSourceReport()) : Optional.empty();
     }
 
+    private void flushPendingBatch(List<SourceReport> reportsToSave, List<SourceReportRevision> revisionsToSave) {
+        if (!reportsToSave.isEmpty()) {
+            sourceReportRepository.saveAll(reportsToSave);
+            reportsToSave.clear();
+        }
+        if (!revisionsToSave.isEmpty()) {
+            revisionRepository.saveAll(revisionsToSave);
+            revisionsToSave.clear();
+        }
+    }
+
     private SourceReportRevision createRevision(SourceReport report, NormalizedReportDto dto, int revNumber, Instant now) {
         SourceReportRevision rev = new SourceReportRevision();
         rev.setId(UUID.randomUUID());
@@ -377,6 +396,7 @@ public class IngestionService {
         rev.setProvince(dto.getProvince());
         rev.setDistrict(dto.getDistrict());
         rev.setNeighborhood(dto.getNeighborhood());
+        rev.setSearchText(TurkishTextNormalizer.buildSearchText(dto.getLocationText(), dto.getProvince(), dto.getDistrict()));
         rev.setSourcePayloadHash(dto.getSourcePayloadHash());
         rev.setNormalizedHash(dto.getNormalizedHash());
         rev.setObservedAt(now);

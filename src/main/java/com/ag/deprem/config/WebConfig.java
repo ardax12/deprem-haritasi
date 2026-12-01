@@ -52,7 +52,8 @@ public class WebConfig implements WebMvcConfigurer {
             archiveLocation = archiveLocation + "/";
         }
         registry.addResourceHandler("/archive/**")
-                .addResourceLocations(archiveLocation);
+                .addResourceLocations(archiveLocation)
+                .setCacheControl(org.springframework.http.CacheControl.noCache().mustRevalidate());
     }
 
     @Bean
@@ -62,6 +63,21 @@ public class WebConfig implements WebMvcConfigurer {
         filterRegistration.addUrlPatterns("/api/*");
         return filterRegistration;
     }
+
+    static final String CONTENT_SECURITY_POLICY =
+            "default-src 'self'; "
+            + "script-src 'self'; "
+            + "style-src 'self' 'unsafe-inline'; "
+            + "img-src 'self' data: blob: https://tiles.openfreemap.org; "
+            + "font-src 'self' data: https://tiles.openfreemap.org; "
+            + "connect-src 'self' https://tiles.openfreemap.org; "
+            + "worker-src 'self' blob:; "
+            + "child-src 'self' blob:; "
+            + "manifest-src 'self'; "
+            + "object-src 'none'; "
+            + "base-uri 'self'; "
+            + "form-action 'self'; "
+            + "frame-ancestors 'self'";
 
     @Bean
     public FilterRegistrationBean<org.springframework.web.filter.OncePerRequestFilter> securityAndLocaleHeaderFilter() {
@@ -78,6 +94,10 @@ public class WebConfig implements WebMvcConfigurer {
                 response.setHeader("X-Frame-Options", "SAMEORIGIN");
                 response.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
                 response.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=(self)");
+                String uri = request.getRequestURI();
+                if (uri == null || !uri.startsWith("/h2-console")) {
+                    response.setHeader("Content-Security-Policy", CONTENT_SECURITY_POLICY);
+                }
                 filterChain.doFilter(request, response);
             }
         });

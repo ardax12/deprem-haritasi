@@ -18,6 +18,7 @@ public class CacheConfig {
     public static final String CACHE_EARTHQUAKES_LIST = "earthquakesList";
     public static final String CACHE_EARTHQUAKE_DETAIL = "earthquakeDetail";
     public static final String CACHE_SYSTEM_STATUS = "systemStatus";
+    public static final String CACHE_FELT_SUMMARY = "feltSummary";
 
     @Bean
     public CacheManager cacheManager() {
@@ -25,7 +26,8 @@ public class CacheConfig {
         manager.setCaches(List.of(
                 buildCache(CACHE_EARTHQUAKES_LIST, 500, Duration.ofSeconds(60)),
                 buildCache(CACHE_EARTHQUAKE_DETAIL, 500, Duration.ofSeconds(60)),
-                buildCache(CACHE_SYSTEM_STATUS, 4, Duration.ofSeconds(30))
+                buildCache(CACHE_SYSTEM_STATUS, 4, Duration.ofSeconds(30)),
+                buildCache(CACHE_FELT_SUMMARY, 500, Duration.ofSeconds(20))
         ));
         return manager;
     }

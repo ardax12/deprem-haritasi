@@ -18,10 +18,21 @@ public class CacheEvictionService {
         clearCache(CacheConfig.CACHE_EARTHQUAKES_LIST);
         clearCache(CacheConfig.CACHE_EARTHQUAKE_DETAIL);
         clearCache(CacheConfig.CACHE_SYSTEM_STATUS);
+        clearCache(CacheConfig.CACHE_FELT_SUMMARY);
     }
 
     public void evictStatusCache() {
         clearCache(CacheConfig.CACHE_SYSTEM_STATUS);
+    }
+
+    public void evictFeltSummary(String clusterKey) {
+        if (clusterKey == null || clusterKey.isBlank()) {
+            return;
+        }
+        Cache cache = cacheManager.getCache(CacheConfig.CACHE_FELT_SUMMARY);
+        if (cache != null) {
+            cache.evict(clusterKey);
+        }
     }
 
     private void clearCache(String cacheName) {

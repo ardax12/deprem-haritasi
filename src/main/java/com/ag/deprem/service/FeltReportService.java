@@ -1,5 +1,6 @@
 package com.ag.deprem.service;
 
+import com.ag.deprem.config.CacheConfig;
 import com.ag.deprem.model.dto.FeltReportRequestDto;
 import com.ag.deprem.model.dto.FeltReportSummaryDto;
 import com.ag.deprem.model.dto.ProvinceFeltStatDto;
@@ -13,16 +14,19 @@ import com.ag.deprem.repository.SourceReportRepository;
 import com.ag.deprem.repository.SourceReportRevisionRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.cache.Cache;
+import org.springframework.cache.CacheManager;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.HashSet;
@@ -31,6 +35,7 @@ import java.util.Locale;
 import java.util.NoSuchElementException;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 @Service
 public class FeltReportService {
@@ -40,27 +45,44 @@ public class FeltReportService {
 
     private static final String DEFAULT_SALT = "deprem-felt-salt-2026";
 
+    private record CachedFeltAggregate(
+            int totalReports,
+            double averageIntensity,
+            String intensityCategory,
+            String dominantReaction,
+            List<ProvinceFeltStatDto> reportsByProvince
+    ) {}
+
     private final FeltReportRepository feltReportRepository;
     private final SourceReportRepository reportRepository;
     private final SourceReportRevisionRepository revisionRepository;
     private final EventMatchRepository matchRepository;
+    private final CacheManager cacheManager;
     private final String ipSalt;
 
-    @org.springframework.beans.factory.annotation.Autowired
+    @Autowired
     public FeltReportService(FeltReportRepository feltReportRepository,
                              SourceReportRepository reportRepository,
                              SourceReportRevisionRepository revisionRepository,
                              EventMatchRepository matchRepository,
+                             CacheManager cacheManager,
                              @Value("${app.security.salt:deprem-felt-salt-2026}") String ipSalt,
                              @Value("${spring.datasource.url:jdbc:h2:}") String datasourceUrl) {
         this.feltReportRepository = feltReportRepository;
         this.reportRepository = reportRepository;
         this.revisionRepository = revisionRepository;
         this.matchRepository = matchRepository;
-        this.ipSalt = (ipSalt != null && !ipSalt.isBlank()) ? ipSalt : DEFAULT_SALT;
-        if (DEFAULT_SALT.equals(this.ipSalt) && datasourceUrl != null && !datasourceUrl.startsWith("jdbc:h2:")) {
-            log.warn("SECURITY WARNING: APP_SECURITY_SALT is using the built-in default value on a non-H2 database! Set a strong random APP_SECURITY_SALT in production.");
+        this.cacheManager = cacheManager;
+        String normalizedSalt = ipSalt != null ? ipSalt.trim() : "";
+        boolean isH2Database = datasourceUrl == null
+                || datasourceUrl.isBlank()
+                || datasourceUrl.trim().toLowerCase(Locale.ROOT).startsWith("jdbc:h2:");
+        if (!isH2Database && (normalizedSalt.isEmpty() || DEFAULT_SALT.equals(normalizedSalt))) {
+            throw new IllegalStateException(
+                    "APP_SECURITY_SALT must be explicitly configured to a strong non-default secret on non-H2 databases."
+            );
         }
+        this.ipSalt = !normalizedSalt.isEmpty() ? normalizedSalt : DEFAULT_SALT;
     }
 
     public FeltReportService(FeltReportRepository feltReportRepository,
@@ -68,7 +90,7 @@ public class FeltReportService {
                              SourceReportRevisionRepository revisionRepository,
                              EventMatchRepository matchRepository,
                              String ipSalt) {
-        this(feltReportRepository, reportRepository, revisionRepository, matchRepository, ipSalt, "jdbc:h2:mem:test");
+        this(feltReportRepository, reportRepository, revisionRepository, matchRepository, null, ipSalt, "jdbc:h2:mem:test");
     }
 
     @Transactional
@@ -120,10 +142,15 @@ public class FeltReportService {
         entity.setDistrict(request.getDistrict() != null ? request.getDistrict().trim() : null);
         entity.setCalculatedIntensity(intensity);
 
-        feltReportRepository.save(entity);
+        feltReportRepository.saveAndFlush(entity);
         log.info("Saved felt report for event {} (intensity={}, province={})", report.getSourceEventId(), intensity, entity.getProvince());
 
-        return getSummary(eventIdStr, clientIp);
+        String clusterKey = buildClusterCacheKey(clusterReportIds);
+        evictFeltSummaryAfterCommit(clusterKey);
+
+        // Compute fresh summary directly inside this write transaction without polluting shared cache before commit
+        CachedFeltAggregate freshAggregate = computeAggregate(clusterReportIds);
+        return toSummaryDto(freshAggregate, true);
     }
 
     @Transactional(readOnly = true)
@@ -132,6 +159,28 @@ public class FeltReportService {
                 .orElseThrow(() -> new NoSuchElementException("Deprem bulunamadı: " + eventIdStr));
 
         Set<UUID> clusterReportIds = getClusterReportIds(report.getId());
+        String clusterKey = buildClusterCacheKey(clusterReportIds);
+        CachedFeltAggregate aggregate = getOrComputeAggregate(clusterKey, clusterReportIds);
+
+        boolean alreadyReported = false;
+        if (aggregate.totalReports() > 0 && clientIp != null && !clientIp.isBlank()) {
+            String ipHash = hashClientIp(clientIp);
+            alreadyReported = feltReportRepository.existsBySourceReportIdInAndIpHash(clusterReportIds, ipHash);
+        }
+
+        return toSummaryDto(aggregate, alreadyReported);
+    }
+
+    private CachedFeltAggregate getOrComputeAggregate(String clusterKey, Set<UUID> clusterReportIds) {
+        Cache cache = cacheManager != null ? cacheManager.getCache(CacheConfig.CACHE_FELT_SUMMARY) : null;
+        if (cache == null) {
+            return computeAggregate(clusterReportIds);
+        }
+        CachedFeltAggregate cached = cache.get(clusterKey, () -> computeAggregate(clusterReportIds));
+        return cached != null ? cached : computeAggregate(clusterReportIds);
+    }
+
+    private CachedFeltAggregate computeAggregate(Set<UUID> clusterReportIds) {
         List<Object[]> intensityRows = feltReportRepository.getIntensitySummary(clusterReportIds);
 
         long totalReports = 0L;
@@ -142,26 +191,25 @@ public class FeltReportService {
             avgIntensity = row[1] instanceof Number n ? n.doubleValue() : 0.0;
         }
 
-        FeltReportSummaryDto summary = new FeltReportSummaryDto();
-        summary.setTotalReports((int) totalReports);
-
         if (totalReports == 0L) {
-            summary.setAverageIntensity(0.0);
-            summary.setIntensityCategory("Bildirim Yok");
-            summary.setDominantReaction("Henüz bildirim yapılmadı");
-            summary.setAlreadyReportedByClient(false);
-            return summary;
+            return new CachedFeltAggregate(
+                    0,
+                    0.0,
+                    "Bildirim Yok",
+                    "Henüz bildirim yapılmadı",
+                    List.of()
+            );
         }
 
-        summary.setAverageIntensity(BigDecimal.valueOf(avgIntensity).setScale(1, RoundingMode.HALF_UP).doubleValue());
-        summary.setIntensityCategory(getIntensityCategory(avgIntensity));
+        double roundedAvg = BigDecimal.valueOf(avgIntensity).setScale(1, RoundingMode.HALF_UP).doubleValue();
+        String category = getIntensityCategory(avgIntensity);
 
         // Dominant reaction via SQL aggregation
         List<Object[]> reactionRows = feltReportRepository.findDominantReaction(clusterReportIds, PageRequest.of(0, 1));
         String topReaction = !reactionRows.isEmpty() && reactionRows.get(0)[0] != null
                 ? reactionRows.get(0)[0].toString()
                 : "SURPRISED";
-        summary.setDominantReaction(formatReactionText(topReaction));
+        String dominantReaction = formatReactionText(topReaction);
 
         // Group by province via SQL aggregation (Top 10)
         List<Object[]> provRows = feltReportRepository.findProvinceStats(clusterReportIds, PageRequest.of(0, 10));
@@ -175,16 +223,48 @@ public class FeltReportService {
                     BigDecimal.valueOf(pAvg).setScale(1, RoundingMode.HALF_UP).doubleValue()
             );
         }).toList();
-        summary.setReportsByProvince(provStats);
 
-        // Check if current client already submitted via indexed query
-        if (clientIp != null && !clientIp.isBlank()) {
-            String ipHash = hashClientIp(clientIp);
-            boolean already = feltReportRepository.existsBySourceReportIdInAndIpHash(clusterReportIds, ipHash);
-            summary.setAlreadyReportedByClient(already);
-        }
+        return new CachedFeltAggregate((int) totalReports, roundedAvg, category, dominantReaction, provStats);
+    }
 
+    private FeltReportSummaryDto toSummaryDto(CachedFeltAggregate aggregate, boolean alreadyReportedByClient) {
+        FeltReportSummaryDto summary = new FeltReportSummaryDto();
+        summary.setTotalReports(aggregate.totalReports());
+        summary.setAverageIntensity(aggregate.averageIntensity());
+        summary.setIntensityCategory(aggregate.intensityCategory());
+        summary.setDominantReaction(aggregate.dominantReaction());
+        summary.setReportsByProvince(List.copyOf(aggregate.reportsByProvince()));
+        summary.setAlreadyReportedByClient(alreadyReportedByClient);
         return summary;
+    }
+
+    private String buildClusterCacheKey(Set<UUID> clusterReportIds) {
+        return clusterReportIds.stream()
+                .map(UUID::toString)
+                .sorted()
+                .collect(Collectors.joining(","));
+    }
+
+    private void evictFeltSummaryAfterCommit(String clusterKey) {
+        if (cacheManager == null) {
+            return;
+        }
+        Runnable evict = () -> {
+            Cache cache = cacheManager.getCache(CacheConfig.CACHE_FELT_SUMMARY);
+            if (cache != null) {
+                cache.evict(clusterKey);
+            }
+        };
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    evict.run();
+                }
+            });
+        } else {
+            evict.run();
+        }
     }
 
     /**

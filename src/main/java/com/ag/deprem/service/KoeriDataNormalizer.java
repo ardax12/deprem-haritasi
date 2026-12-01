@@ -25,6 +25,11 @@ public class KoeriDataNormalizer {
 
     private static final Logger log = LoggerFactory.getLogger(KoeriDataNormalizer.class);
 
+    private static final int MAX_SOURCE_EVENT_ID_LENGTH = 64;
+    private static final int MAX_LOCATION_TEXT_LENGTH = 512;
+    private static final int MAX_ADMIN_NAME_LENGTH = 128;
+    private static final int MAX_SOLUTION_QUALITY_LENGTH = 64;
+
     private static final DateTimeFormatter KOERI_DATE_TIME_FORMATTER = DateTimeFormatter.ofPattern("yyyy.MM.dd HH:mm:ss");
     private static final DateTimeFormatter UTC_COMPOSITE_FORMATTER = DateTimeFormatter.ofPattern("yyyyMMddHHmmss").withZone(ZoneOffset.UTC);
     private static final ZoneId TURKEY_ZONE = ZoneId.of("Europe/Istanbul");
@@ -71,6 +76,11 @@ public class KoeriDataNormalizer {
         // 3. Generate deterministic composite sourceEventId: koeri-yyyyMMddHHmmss-lat-lon (<= 64 chars)
         String utcTimeStr = UTC_COMPOSITE_FORMATTER.format(occurredAt);
         String eventId = String.format(Locale.ROOT, "koeri-%s-%.4f-%.4f", utcTimeStr, latitude, longitude);
+        if (eventId.length() > MAX_SOURCE_EVENT_ID_LENGTH) {
+            dto.setValid(false);
+            dto.getDataQualityNotes().add("Generated event ID exceeds maximum length (" + MAX_SOURCE_EVENT_ID_LENGTH + ")");
+            return dto;
+        }
         dto.setSourceEventId(eventId);
 
         // 4. Depth
@@ -105,13 +115,17 @@ public class KoeriDataNormalizer {
             dto.getDataQualityNotes().add("Missing magnitude values (MD, ML, MW all absent or -.-)");
         }
 
-        // 6. Location and administrative divisions
+        // 6. Location and administrative divisions (parse before truncating locationText so trailing province is preserved)
         String cleanLocation = cleanText(raw.getLocation());
-        dto.setLocationText(cleanLocation);
         parseLocationDetails(cleanLocation, dto);
+        dto.setLocationText(truncate(cleanLocation, MAX_LOCATION_TEXT_LENGTH));
+        dto.setCountry(truncate(dto.getCountry(), MAX_ADMIN_NAME_LENGTH));
+        dto.setProvince(truncate(dto.getProvince(), MAX_ADMIN_NAME_LENGTH));
+        dto.setDistrict(truncate(dto.getDistrict(), MAX_ADMIN_NAME_LENGTH));
+        dto.setNeighborhood(truncate(dto.getNeighborhood(), MAX_ADMIN_NAME_LENGTH));
 
         // 7. Solution Quality
-        String quality = cleanText(raw.getSolutionQuality());
+        String quality = truncate(cleanText(raw.getSolutionQuality()), MAX_SOLUTION_QUALITY_LENGTH);
         dto.setSolutionQuality(quality);
 
         boolean isRevision = quality != null && quality.toUpperCase(Locale.ROOT).contains("REV");
@@ -261,7 +275,8 @@ public class KoeriDataNormalizer {
             return null;
         }
         try {
-            return Double.parseDouble(str.trim().replace(",", "."));
+            double value = Double.parseDouble(str.trim().replace(",", "."));
+            return Double.isFinite(value) ? value : null;
         } catch (NumberFormatException e) {
             return null;
         }
@@ -276,6 +291,13 @@ public class KoeriDataNormalizer {
             return null;
         }
         return trimmed.replaceAll("<[^>]*>", "").replaceAll("&[a-zA-Z]+;", " ");
+    }
+
+    private static String truncate(String value, int maxLength) {
+        if (value == null || value.length() <= maxLength) {
+            return value;
+        }
+        return value.substring(0, maxLength).trim();
     }
 
     private String computeRawHash(KoeriRawEventDto raw) {

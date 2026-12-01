@@ -130,4 +130,53 @@ class AfadDataNormalizerTest {
         assertNotEquals(dtoZ.getNormalizedHash(), dtoOffset.getNormalizedHash(),
                 "Changing province must change AFAD normalizedHash");
     }
+
+    @Test
+    void testRejectsNonFiniteNumbersAndEnforcesColumnLengthLimits() {
+        AfadRawEventDto nanCoords = new AfadRawEventDto();
+        nanCoords.setEventId("740010");
+        nanCoords.setDate("2026-10-12T05:30:00Z");
+        nanCoords.setLatitude("NaN");
+        nanCoords.setLongitude("27.1");
+        assertFalse(normalizer.normalize(nanCoords).isValid(), "NaN latitude must be rejected");
+
+        AfadRawEventDto infLon = new AfadRawEventDto();
+        infLon.setEventId("740011");
+        infLon.setDate("2026-10-12T05:30:00Z");
+        infLon.setLatitude("38.4");
+        infLon.setLongitude("Infinity");
+        assertFalse(normalizer.normalize(infLon).isValid(), "Infinity longitude must be rejected");
+
+        AfadRawEventDto overlongId = new AfadRawEventDto();
+        overlongId.setEventId("E".repeat(65));
+        overlongId.setDate("2026-10-12T05:30:00Z");
+        overlongId.setLatitude("38.4");
+        overlongId.setLongitude("27.1");
+        assertFalse(normalizer.normalize(overlongId).isValid(), "Overlong sourceEventId (> 64) must be rejected");
+
+        AfadRawEventDto overlongFieldsAndNanOpt = new AfadRawEventDto();
+        overlongFieldsAndNanOpt.setEventId("740012");
+        overlongFieldsAndNanOpt.setDate("2026-10-12T05:30:00Z");
+        overlongFieldsAndNanOpt.setLatitude("38.4");
+        overlongFieldsAndNanOpt.setLongitude("27.1");
+        overlongFieldsAndNanOpt.setMagnitude("NaN");
+        overlongFieldsAndNanOpt.setDepth("-Infinity");
+        overlongFieldsAndNanOpt.setType("M".repeat(32));
+        overlongFieldsAndNanOpt.setLocation("L".repeat(700));
+        overlongFieldsAndNanOpt.setCountry("C".repeat(200));
+        overlongFieldsAndNanOpt.setProvince("P".repeat(200));
+        overlongFieldsAndNanOpt.setDistrict("D".repeat(200));
+        overlongFieldsAndNanOpt.setNeighborhood("N".repeat(200));
+
+        NormalizedReportDto normalized = normalizer.normalize(overlongFieldsAndNanOpt);
+        assertTrue(normalized.isValid());
+        assertNull(normalized.getMagnitudeValue(), "NaN magnitude must become null");
+        assertNull(normalized.getDepthKm(), "-Infinity depth must become null");
+        assertEquals(16, normalized.getMagnitudeType().length());
+        assertEquals(512, normalized.getLocationText().length());
+        assertEquals(128, normalized.getCountry().length());
+        assertEquals(128, normalized.getProvince().length());
+        assertEquals(128, normalized.getDistrict().length());
+        assertEquals(128, normalized.getNeighborhood().length());
+    }
 }

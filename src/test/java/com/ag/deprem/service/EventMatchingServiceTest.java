@@ -322,4 +322,193 @@ class EventMatchingServiceTest {
         assertTrue(updatedGroup.getTitle().length() <= 256,
                 "EventGroup title must be truncated safely to <= 256 chars");
     }
+
+    @Autowired
+    private EventMatchingService eventMatchingService;
+
+    @Test
+    void testManualRejectedPairDoesNotDestroyValidAutoMatches() {
+        // Pair 1: A (AFAD) and B (KOERI) are very close, and we will manually REJECT (A, B).
+        // C (KOERI) is slightly further from A; D (AFAD) is slightly further from B.
+        AfadRawEventDto afadA = new AfadRawEventDto();
+        afadA.setEventId("afad-rej-a");
+        afadA.setDate("2026-10-14T11:39:30");
+        afadA.setLatitude("37.1500");
+        afadA.setLongitude("35.0000");
+        afadA.setDepth("10.0");
+        afadA.setMagnitude("3.2");
+        afadA.setType("ML");
+        afadA.setLocation("Cukurova (Adana)");
+
+        KoeriRawEventDto koeriB = new KoeriRawEventDto(
+                "2026.10.14", "14:39:30", "37.1500", "35.0000", "10.0",
+                null, "3.2", null, "CUKUROVA (ADANA)", "İlksel", "line-b"
+        );
+
+        KoeriRawEventDto koeriC = new KoeriRawEventDto(
+                "2026.10.14", "14:39:00", "37.0200", "35.0000", "10.0",
+                null, "3.2", null, "SEYHAN (ADANA)", "İlksel", "line-c"
+        );
+
+        AfadRawEventDto afadD = new AfadRawEventDto();
+        afadD.setEventId("afad-rej-d");
+        afadD.setDate("2026-10-14T11:40:00");
+        afadD.setLatitude("37.2800");
+        afadD.setLongitude("35.0000");
+        afadD.setDepth("10.0");
+        afadD.setMagnitude("3.2");
+        afadD.setType("ML");
+        afadD.setLocation("Yuregir (Adana)");
+
+        ingestionService.ingestAfadEvents(List.of(afadA));
+        ingestionService.ingestKoeriEvents(List.of(koeriB));
+
+        // Manually mark (A, B) as REJECTED and dissolve their auto group
+        var reportA = reportRepository.findBySourceAndSourceEventId("AFAD", "afad-rej-a").orElseThrow();
+        var reportB = reportRepository.findAll().stream()
+                .filter(r -> "KOERI".equals(r.getSource()))
+                .findFirst().orElseThrow();
+        EventMatch abMatch = matchRepository.findMatchBetweenReports(reportA.getId(), reportB.getId()).orElseThrow();
+        abMatch.setStatus("REJECTED");
+        abMatch.setDecisionType("MANUAL");
+        abMatch.setDecisionReason("Operator rejected pair");
+        matchRepository.saveAndFlush(abMatch);
+        memberRepository.deleteAll();
+        groupRepository.deleteAll();
+
+        // Ingest C and D: now A should auto-match with C, and B should auto-match with D
+        ingestionService.ingestKoeriEvents(List.of(koeriC));
+        ingestionService.ingestAfadEvents(List.of(afadD));
+
+        // Re-evaluate A explicitly to ensure rejected (A, B) never supersedes A<->C or B<->D
+        var revA = revisionRepository.findById(reportA.getCurrentRevisionId()).orElseThrow();
+        eventMatchingService.evaluateMatchesForReport(reportA, revA);
+
+        EventMatch preservedRejected = matchRepository.findMatchBetweenReports(reportA.getId(), reportB.getId()).orElseThrow();
+        assertEquals("REJECTED", preservedRejected.getStatus(), "Manual REJECTED decision must remain untouched");
+
+        List<EventMatch> activeAutoMatches = matchRepository.findByStatus("AUTO_MATCHED");
+        assertEquals(2, activeAutoMatches.size(),
+                "Both valid AUTO_MATCHED pairs (A<->C and B<->D) must remain active when (A, B) is manually REJECTED");
+    }
+
+    @Test
+    void testConcurrentAfadAndKoeriIngestionMatchesCleanlyWithoutConstraintErrors() throws Exception {
+        AfadRawEventDto afad = new AfadRawEventDto();
+        afad.setEventId("afad-conc-1");
+        afad.setDate("2026-10-14T11:39:45");
+        afad.setLatitude("37.1270");
+        afad.setLongitude("35.0500");
+        afad.setDepth("10.0");
+        afad.setMagnitude("3.5");
+        afad.setType("ML");
+        afad.setLocation("Cukurova (Adana)");
+
+        KoeriRawEventDto koeri = new KoeriRawEventDto(
+                "2026.10.14", "14:39:45", "37.1270", "35.0500", "10.0",
+                null, "3.5", null, "CUKUROVA (ADANA)", "İlksel", "line-conc"
+        );
+
+        java.util.concurrent.CountDownLatch startGate = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            var f1 = pool.submit(() -> {
+                startGate.await(5, java.util.concurrent.TimeUnit.SECONDS);
+                return ingestionService.ingestAfadEvents(List.of(afad));
+            });
+            var f2 = pool.submit(() -> {
+                startGate.await(5, java.util.concurrent.TimeUnit.SECONDS);
+                return ingestionService.ingestKoeriEvents(List.of(koeri));
+            });
+            startGate.countDown();
+            f1.get(10, java.util.concurrent.TimeUnit.SECONDS);
+            f2.get(10, java.util.concurrent.TimeUnit.SECONDS);
+        } finally {
+            pool.shutdownNow();
+        }
+
+        assertEquals(2, reportRepository.count());
+        assertEquals(1, matchRepository.findByStatus("AUTO_MATCHED").size(),
+                "Concurrent AFAD+KOERI ingestion must produce exactly 1 AUTO_MATCHED pair");
+        assertEquals(1, groupRepository.count(), "Concurrent ingestion must produce exactly 1 EventGroup");
+        assertEquals(2, memberRepository.count(), "Unified EventGroup must contain both reports");
+    }
+
+    @Test
+    void testMergesDistinctEventGroupsWhenTwoExistingMembersMatch() {
+        AfadRawEventDto afad = new AfadRawEventDto();
+        afad.setEventId("afad-merge-1");
+        afad.setDate("2026-10-14T11:39:45");
+        afad.setLatitude("37.1270");
+        afad.setLongitude("35.0500");
+        afad.setDepth("10.0");
+        afad.setMagnitude("3.3");
+        afad.setType("ML");
+        afad.setLocation("Cukurova (Adana)");
+
+        KoeriRawEventDto koeri = new KoeriRawEventDto(
+                "2026.10.14", "14:39:45", "37.1270", "35.0500", "10.0",
+                null, "3.3", null, "CUKUROVA (ADANA)", "İlksel", "line-merge"
+        );
+
+        ingestionService.ingestAfadEvents(List.of(afad));
+        ingestionService.ingestKoeriEvents(List.of(koeri));
+
+        // Simulate a split state where each report sits in its own separate EventGroup
+        var afadRep = reportRepository.findBySourceAndSourceEventId("AFAD", "afad-merge-1").orElseThrow();
+        var koeriRep = reportRepository.findAll().stream()
+                .filter(r -> "KOERI".equals(r.getSource()))
+                .findFirst().orElseThrow();
+        memberRepository.deleteAll();
+        groupRepository.deleteAll();
+
+        java.time.Instant now = java.time.Instant.now();
+        EventGroup g1 = new EventGroup();
+        g1.setId(java.util.UUID.randomUUID());
+        g1.setTitle("Group 1");
+        g1.setStatus("AUTO_CONFIRMED");
+        g1.setOccurredAt(now);
+        g1.setLatitude(37.1270);
+        g1.setLongitude(35.0500);
+        g1.setCreatedAt(now);
+        g1.setUpdatedAt(now);
+        groupRepository.save(g1);
+
+        EventGroup g2 = new EventGroup();
+        g2.setId(java.util.UUID.randomUUID());
+        g2.setTitle("Group 2");
+        g2.setStatus("AUTO_CONFIRMED");
+        g2.setOccurredAt(now);
+        g2.setLatitude(37.1270);
+        g2.setLongitude(35.0500);
+        g2.setCreatedAt(now);
+        g2.setUpdatedAt(now);
+        groupRepository.save(g2);
+
+        EventGroupMember m1 = new EventGroupMember();
+        m1.setId(java.util.UUID.randomUUID());
+        m1.setEventGroup(g1);
+        m1.setSourceReport(afadRep);
+        m1.setSourceRevisionId(afadRep.getCurrentRevisionId());
+        m1.setMembershipType("AUTO");
+        m1.setCreatedAt(now);
+        memberRepository.save(m1);
+
+        EventGroupMember m2 = new EventGroupMember();
+        m2.setId(java.util.UUID.randomUUID());
+        m2.setEventGroup(g2);
+        m2.setSourceReport(koeriRep);
+        m2.setSourceRevisionId(koeriRep.getCurrentRevisionId());
+        m2.setMembershipType("AUTO");
+        m2.setCreatedAt(now);
+        memberRepository.saveAndFlush(m2);
+
+        var afadRev = revisionRepository.findById(afadRep.getCurrentRevisionId()).orElseThrow();
+        eventMatchingService.evaluateMatchesForReport(afadRep, afadRev);
+
+        assertEquals(1, groupRepository.count(), "Distinct groups must merge into 1 surviving EventGroup");
+        assertEquals(2, memberRepository.count(), "Both members must belong to the merged EventGroup");
+        var mergedMembers = memberRepository.findAll();
+        assertEquals(mergedMembers.get(0).getEventGroup().getId(), mergedMembers.get(1).getEventGroup().getId());
+    }
 }

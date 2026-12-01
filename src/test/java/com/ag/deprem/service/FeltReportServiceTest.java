@@ -149,4 +149,32 @@ class FeltReportServiceTest {
         assertThat(summary.getReportsByProvince().get(0).getCount()).isEqualTo(2);
         assertThat(summary.getDominantReaction()).isEqualTo("Korku ve panik hissedildi");
     }
+
+    @Test
+    @DisplayName("constructor should fail closed on non-H2 datasource when salt is default or blank")
+    void testFailClosedSaltOnNonH2Database() {
+        assertThatThrownBy(() -> new FeltReportService(
+                feltReportRepository, reportRepository, revisionRepository, matchRepository,
+                null, "deprem-felt-salt-2026", "jdbc:postgresql://postgres:5432/depremdb"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("APP_SECURITY_SALT");
+
+        assertThatThrownBy(() -> new FeltReportService(
+                feltReportRepository, reportRepository, revisionRepository, matchRepository,
+                null, "   ", "jdbc:postgresql://postgres:5432/depremdb"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("APP_SECURITY_SALT");
+
+        // Strong custom salt succeeds on PostgreSQL
+        FeltReportService pgService = new FeltReportService(
+                feltReportRepository, reportRepository, revisionRepository, matchRepository,
+                null, "prod-strong-random-salt-0123456789abcdef", "jdbc:postgresql://postgres:5432/depremdb");
+        assertThat(pgService).isNotNull();
+
+        // Built-in default still allowed on local H2
+        FeltReportService h2Service = new FeltReportService(
+                feltReportRepository, reportRepository, revisionRepository, matchRepository,
+                null, "deprem-felt-salt-2026", "jdbc:h2:mem:depremdb");
+        assertThat(h2Service).isNotNull();
+    }
 }

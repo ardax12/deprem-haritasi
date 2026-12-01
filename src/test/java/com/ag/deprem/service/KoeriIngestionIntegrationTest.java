@@ -44,9 +44,18 @@ class KoeriIngestionIntegrationTest {
     @Autowired
     private SourceStatusTracker statusTracker;
 
+    @Autowired
+    private CacheEvictionService cacheEvictionService;
+
     @BeforeEach
     void setUp() {
+        cacheEvictionService.evictAllEarthquakeCaches();
         reportRepository.deleteAll();
+    }
+
+    @org.junit.jupiter.api.AfterEach
+    void tearDown() {
+        cacheEvictionService.evictAllEarthquakeCaches();
     }
 
     @Test
@@ -102,11 +111,19 @@ class KoeriIngestionIntegrationTest {
         assertTrue(detailOpt.isPresent());
         assertEquals("KOERI", detailOpt.get().getCurrent().getSource());
 
-        // Check StatusResponseDto contains both AFAD and KOERI
+        // Check StatusResponseDto contains both AFAD and KOERI with earliest KOERI coverage timestamp
         StatusResponseDto status = queryService.getStatus();
         assertNotNull(status);
         assertEquals(2, status.getSources().size());
         assertTrue(status.getSources().stream().anyMatch(s -> s.getName().equals("AFAD")));
-        assertTrue(status.getSources().stream().anyMatch(s -> s.getName().equals("KOERI")));
+        StatusResponseDto.SourceStatusDto koeriStatus = status.getSources().stream()
+                .filter(s -> s.getName().equals("KOERI"))
+                .findFirst()
+                .orElseThrow();
+        assertNotNull(koeriStatus.getCoverage().getFrom(),
+                "KOERI coverage.from should be populated from min(occurredAt)");
+        assertTrue(revisionRepository.findEarliestOccurredAt().isPresent());
+        assertTrue(revisionRepository.findLatestOccurredAt().isPresent());
+        assertTrue(revisionRepository.findLatestOccurredAtBySource("KOERI").isPresent());
     }
 }

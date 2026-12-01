@@ -25,9 +25,14 @@ class SeoControllerTest {
     @Autowired
     private IndexNowService indexNowService;
 
+    @Autowired
+    private org.springframework.boot.web.servlet.FilterRegistrationBean<org.springframework.web.filter.OncePerRequestFilter> securityAndLocaleHeaderFilter;
+
     @BeforeEach
     void setUp() {
-        this.mockMvc = MockMvcBuilders.webAppContextSetup(webApplicationContext).build();
+        this.mockMvc = MockMvcBuilders.webAppContextSetup(webApplicationContext)
+                .addFilters(securityAndLocaleHeaderFilter.getFilter())
+                .build();
     }
 
     @Test
@@ -104,6 +109,40 @@ class SeoControllerTest {
         mockMvc.perform(get("/robots.txt").header("X-Forwarded-Host", "evil.example"))
                 .andExpect(status().isOk())
                 .andExpect(content().string(org.hamcrest.Matchers.not(containsString("evil.example"))));
+    }
+
+    @Test
+    void rejectsUnallowlistedHostHeaderAndFallsBackToCanonicalOrigin() throws Exception {
+        mockMvc.perform(get("/robots.txt").with(req -> {
+                    req.setServerName("evil.example");
+                    req.setServerPort(443);
+                    req.setScheme("https");
+                    return req;
+                }))
+                .andExpect(status().isOk())
+                .andExpect(content().string(org.hamcrest.Matchers.not(containsString("evil.example"))))
+                .andExpect(content().string(containsString("Sitemap: https://depremharitasi.net/sitemap.xml")));
+
+        mockMvc.perform(get("/sitemap.xml").with(req -> {
+                    req.setServerName("depremharitasi.net");
+                    req.setServerPort(443);
+                    req.setScheme("https");
+                    return req;
+                }))
+                .andExpect(status().isOk())
+                .andExpect(content().string(containsString("<loc>https://depremharitasi.net/</loc>")));
+    }
+
+    @Test
+    void emitsMapLibreCompatibleContentSecurityPolicyHeader() throws Exception {
+        mockMvc.perform(get("/robots.txt"))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Content-Security-Policy", containsString("default-src 'self'")))
+                .andExpect(header().string("Content-Security-Policy", containsString("worker-src 'self' blob:")))
+                .andExpect(header().string("Content-Security-Policy", containsString("https://tiles.openfreemap.org")))
+                .andExpect(header().string("Content-Security-Policy", containsString("object-src 'none'")))
+                .andExpect(header().string("Content-Security-Policy", containsString("base-uri 'self'")))
+                .andExpect(header().string("Content-Security-Policy", containsString("frame-ancestors 'self'")));
     }
 
     @Test

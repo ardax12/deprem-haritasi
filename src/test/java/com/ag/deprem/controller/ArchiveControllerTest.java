@@ -6,29 +6,44 @@ import com.ag.deprem.service.AfadBackfillService;
 import com.ag.deprem.service.ArchiveExporterService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
+import static org.hamcrest.Matchers.containsString;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @SpringBootTest
 class ArchiveControllerTest {
 
-    private static final String VALID_ADMIN_KEY = "test-admin-secret-key";
+    private static final String VALID_ADMIN_KEY = "test-admin-secret-key-0123456789abcdef";
+
+    @TempDir
+    static Path tempArchiveDir;
+
+    @DynamicPropertySource
+    static void registerArchiveDir(DynamicPropertyRegistry registry) {
+        registry.add("app.archive.directory", () -> tempArchiveDir.toAbsolutePath().toString());
+    }
 
     @Autowired
     private WebApplicationContext webApplicationContext;
@@ -130,5 +145,15 @@ class ArchiveControllerTest {
     void testPathTraversalRejected() throws Exception {
         mockMvc.perform(get("/api/v1/archive/manifests/..%2F..%2Fetc%2Fpasswd"))
                 .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void testArchiveManifestServesRevalidationCacheHeaders() throws Exception {
+        Files.writeString(tempArchiveDir.resolve("manifest.json"), "[]");
+
+        mockMvc.perform(get("/archive/manifest.json"))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", containsString("no-cache")))
+                .andExpect(header().string("Cache-Control", containsString("must-revalidate")));
     }
 }

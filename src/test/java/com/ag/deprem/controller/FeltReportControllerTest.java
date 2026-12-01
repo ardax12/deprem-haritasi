@@ -52,11 +52,18 @@ class FeltReportControllerTest {
     @Autowired
     private com.ag.deprem.service.FeltReportRateLimiter rateLimiter;
 
+    @Autowired
+    private com.ag.deprem.service.CacheEvictionService cacheEvictionService;
+
+    @Autowired
+    private jakarta.persistence.EntityManagerFactory entityManagerFactory;
+
     private ObjectMapper objectMapper;
 
     @BeforeEach
     void setUp() throws Exception {
         rateLimiter.reset();
+        cacheEvictionService.evictAllEarthquakeCaches();
         feltReportRepository.deleteAll();
         reportRepository.deleteAll();
         mockMvc = MockMvcBuilders.webAppContextSetup(webApplicationContext).build();
@@ -154,7 +161,7 @@ class FeltReportControllerTest {
     }
 
     @Test
-    void testIpResolutionPrecedenceAndAntiSpoofing() throws Exception {
+    void ignoresSpoofedForwardedForByDefaultAndTrustsRightmostWhenEnabled() throws Exception {
         String eventId = "afad:731199";
 
         FeltReportRequestDto request = new FeltReportRequestDto();
@@ -162,8 +169,8 @@ class FeltReportControllerTest {
         request.setProvince("Ankara");
         String json = objectMapper.writeValueAsString(request);
 
-        // Ingress appends the authoritative address as a separate forwarded header field.
-        // The backend uses 198.51.100.50.
+        // With default app.security.trust-x-forwarded-for=false, spoofed X-Forwarded-For
+        // must be ignored so rotating it cannot bypass duplicate detection.
         mockMvc.perform(post("/api/v1/earthquakes/" + eventId + "/felt-reports")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(json)
@@ -171,14 +178,54 @@ class FeltReportControllerTest {
                         .header("X-Forwarded-For", "1.2.3.4", "198.51.100.50"))
                 .andExpect(status().isCreated());
 
-        // The second submission changes both untrusted addresses.
-        // The rightmost address is unchanged, so the duplicate check rejects it.
         mockMvc.perform(post("/api/v1/earthquakes/" + eventId + "/felt-reports")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(json)
                         .header("X-Real-IP", "192.0.2.2")
-                        .header("X-Forwarded-For", "5.6.7.8, 198.51.100.50"))
+                        .header("X-Forwarded-For", "5.6.7.8, 198.51.100.99"))
                 .andExpect(status().isConflict());
+    }
+
+    @Test
+    void trustsRightmostValidForwardedForOnlyWhenEnabledAndFallsBackOnInvalidSyntax() {
+        FeltReportService service = mock(FeltReportService.class);
+        FeltReportController trustedXff = new FeltReportController(service, false, false, true);
+
+        MockHttpServletRequest validMultiHeader = new MockHttpServletRequest();
+        validMultiHeader.setRemoteAddr("10.0.0.1");
+        validMultiHeader.addHeader("X-Forwarded-For", "1.2.3.4");
+        validMultiHeader.addHeader("X-Forwarded-For", "5.6.7.8, 198.51.100.50");
+        trustedXff.getFeltSummary("afad:731199", validMultiHeader);
+        verify(service).getSummary("afad:731199", "198.51.100.50");
+
+        MockHttpServletRequest ipv6Request = new MockHttpServletRequest();
+        ipv6Request.setRemoteAddr("10.0.0.2");
+        ipv6Request.addHeader("X-Forwarded-For", "2001:db8::1");
+        trustedXff.getFeltSummary("afad:731199", ipv6Request);
+        verify(service).getSummary("afad:731199", "2001:db8::1");
+
+        MockHttpServletRequest malformedRequest = new MockHttpServletRequest();
+        malformedRequest.setRemoteAddr("10.0.0.3");
+        malformedRequest.addHeader("X-Forwarded-For", "not-an-ip-or-spoofed-" + "x".repeat(100));
+        trustedXff.getFeltSummary("afad:731199", malformedRequest);
+        verify(service).getSummary("afad:731199", "10.0.0.3");
+    }
+
+    @Test
+    void validatesIpLiteralsAndCapsRateLimiterKeys() {
+        org.junit.jupiter.api.Assertions.assertEquals("198.51.100.50", FeltReportController.parseValidIpLiteral(" 198.51.100.50 "));
+        org.junit.jupiter.api.Assertions.assertEquals("::1", FeltReportController.parseValidIpLiteral("::1"));
+        org.junit.jupiter.api.Assertions.assertEquals("::ffff:192.0.2.1", FeltReportController.parseValidIpLiteral("::ffff:192.0.2.1"));
+        org.junit.jupiter.api.Assertions.assertNull(FeltReportController.parseValidIpLiteral("999.0.0.1"));
+        org.junit.jupiter.api.Assertions.assertNull(FeltReportController.parseValidIpLiteral("2001:db8:::1"));
+        org.junit.jupiter.api.Assertions.assertNull(FeltReportController.parseValidIpLiteral("evil.example.com"));
+        org.junit.jupiter.api.Assertions.assertNull(FeltReportController.parseValidIpLiteral("1.2.3.4\r\nX-Injected: 1"));
+
+        com.ag.deprem.service.FeltReportRateLimiter limiter = new com.ag.deprem.service.FeltReportRateLimiter(2);
+        String longKey = "k".repeat(256);
+        org.junit.jupiter.api.Assertions.assertTrue(limiter.tryAcquire(longKey));
+        org.junit.jupiter.api.Assertions.assertTrue(limiter.tryAcquire(longKey));
+        org.junit.jupiter.api.Assertions.assertFalse(limiter.tryAcquire(longKey));
     }
 
     @Test
@@ -276,5 +323,75 @@ class FeltReportControllerTest {
                 .andExpect(status().isTooManyRequests())
                 .andExpect(header().exists("Retry-After"))
                 .andExpect(jsonPath("$.type").value("urn:deprem:rate-limit-exceeded"));
+    }
+
+    @Test
+    void cachesFeltSummaryAggregateAndEvictsAfterCommit() throws Exception {
+        String eventId = "afad:731199";
+        String summaryPath = "/api/v1/earthquakes/" + eventId + "/felt-reports/summary";
+        String submitPath = "/api/v1/earthquakes/" + eventId + "/felt-reports";
+
+        org.hibernate.stat.Statistics stats = entityManagerFactory
+                .unwrap(org.hibernate.SessionFactory.class)
+                .getStatistics();
+        boolean prevEnabled = stats.isStatisticsEnabled();
+        stats.setStatisticsEnabled(true);
+        try {
+            // Cold summary with 0 reports populates cache
+            mockMvc.perform(get(summaryPath))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.totalReports").value(0))
+                    .andExpect(jsonPath("$.alreadyReportedByClient").value(false));
+
+            // Warm summary with 0 reports must NOT execute aggregate queries or IP existence query
+            stats.clear();
+            mockMvc.perform(get(summaryPath))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.totalReports").value(0))
+                    .andExpect(jsonPath("$.alreadyReportedByClient").value(false));
+            long warmZeroReportStatements = stats.getPrepareStatementCount();
+            // Only report lookup + match cluster lookup (2 statements), zero felt_report aggregate/exists queries
+            org.junit.jupiter.api.Assertions.assertTrue(warmZeroReportStatements <= 2,
+                    "Warm zero-report summary should skip aggregate & IP existence queries, got " + warmZeroReportStatements);
+
+            // Submit a report from IP A -> post-commit eviction must refresh summary immediately
+            mockMvc.perform(post(submitPath)
+                            .with(req -> {
+                                req.setRemoteAddr("198.51.100.10");
+                                return req;
+                            })
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"feltLevel\":\"STRONG\",\"province\":\"İzmir\"}"))
+                    .andExpect(status().isCreated())
+                    .andExpect(jsonPath("$.totalReports").value(1))
+                    .andExpect(jsonPath("$.alreadyReportedByClient").value(true));
+
+            // Cold summary for IP A sees totalReports=1 and alreadyReportedByClient=true
+            mockMvc.perform(get(summaryPath)
+                            .with(req -> {
+                                req.setRemoteAddr("198.51.100.10");
+                                return req;
+                            }))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.totalReports").value(1))
+                    .andExpect(jsonPath("$.alreadyReportedByClient").value(true));
+
+            // Warm summary for IP B hits cached aggregate (totalReports=1) while computing per-IP alreadyReportedByClient=false
+            stats.clear();
+            mockMvc.perform(get(summaryPath)
+                            .with(req -> {
+                                req.setRemoteAddr("198.51.100.20");
+                                return req;
+                            }))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.totalReports").value(1))
+                    .andExpect(jsonPath("$.alreadyReportedByClient").value(false));
+            long warmNonZeroStatements = stats.getPrepareStatementCount();
+            // Report lookup + match cluster lookup + 1 lightweight IP existence check (<= 3), no aggregate GROUP BY queries
+            org.junit.jupiter.api.Assertions.assertTrue(warmNonZeroStatements <= 3,
+                    "Warm non-zero summary should skip 4 aggregate queries and only check per-IP existence, got " + warmNonZeroStatements);
+        } finally {
+            stats.setStatisticsEnabled(prevEnabled);
+        }
     }
 }

@@ -1,6 +1,7 @@
 package com.ag.deprem.model.entity;
 
 import jakarta.persistence.*;
+import org.springframework.data.domain.Persistable;
 import java.time.Instant;
 import java.util.UUID;
 
@@ -8,11 +9,14 @@ import java.util.UUID;
 @Table(name = "event_group_member", uniqueConstraints = {
     @UniqueConstraint(name = "uq_group_member_report", columnNames = {"source_report_id"})
 })
-public class EventGroupMember {
+public class EventGroupMember implements Persistable<UUID> {
 
     @Id
     @Column(name = "id", nullable = false)
     private UUID id;
+
+    @Transient
+    private boolean isNew = true;
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "event_group_id", nullable = false)
@@ -34,8 +38,20 @@ public class EventGroupMember {
     public EventGroupMember() {
     }
 
+    @Override
     public UUID getId() {
         return id;
+    }
+
+    @Override
+    public boolean isNew() {
+        return isNew;
+    }
+
+    @PostLoad
+    @PostPersist
+    void markNotNew() {
+        this.isNew = false;
     }
 
     public void setId(UUID id) {

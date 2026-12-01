@@ -1,16 +1,20 @@
 package com.ag.deprem.model.entity;
 
 import jakarta.persistence.*;
+import org.springframework.data.domain.Persistable;
 import java.time.Instant;
 import java.util.UUID;
 
 @Entity
 @Table(name = "archive_manifest")
-public class ArchiveManifest {
+public class ArchiveManifest implements Persistable<UUID> {
 
     @Id
     @Column(name = "id", nullable = false)
     private UUID id;
+
+    @Transient
+    private boolean isNew = true;
 
     @Column(name = "archive_version", nullable = false, length = 32, unique = true)
     private String archiveVersion;
@@ -42,8 +46,20 @@ public class ArchiveManifest {
     public ArchiveManifest() {
     }
 
+    @Override
     public UUID getId() {
         return id;
+    }
+
+    @Override
+    public boolean isNew() {
+        return isNew;
+    }
+
+    @PostLoad
+    @PostPersist
+    public void markNotNew() {
+        this.isNew = false;
     }
 
     public void setId(UUID id) {

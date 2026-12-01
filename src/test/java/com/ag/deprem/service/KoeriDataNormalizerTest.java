@@ -138,4 +138,37 @@ class KoeriDataNormalizerTest {
                 "Changing secondary ML magnitude must change KOERI normalizedHash"
         );
     }
+
+    @Test
+    void testRejectsNonFiniteNumbersAndTruncatesOverlongStringsToColumnLimits() {
+        KoeriRawEventDto nanLat = new KoeriRawEventDto(
+                "2026.10.14", "12:00:00", "NaN", "35.0", "10.0",
+                null, "2.0", null, "Test (KONYA)", "İlksel", "line"
+        );
+        assertFalse(normalizer.normalize(nanLat).isValid(), "NaN latitude must be rejected");
+
+        KoeriRawEventDto infLon = new KoeriRawEventDto(
+                "2026.10.14", "12:00:00", "38.0", "-Infinity", "10.0",
+                null, "2.0", null, "Test (KONYA)", "İlksel", "line"
+        );
+        assertFalse(normalizer.normalize(infLon).isValid(), "Infinity longitude must be rejected");
+
+        String longLocation = "N".repeat(200) + "-" + "D".repeat(200) + " (" + "P".repeat(200) + ")";
+        KoeriRawEventDto overlong = new KoeriRawEventDto(
+                "2026.10.14", "12:00:00", "38.0", "35.0", "NaN",
+                "Infinity", "-Infinity", "NaN", longLocation, "Q".repeat(120), "line"
+        );
+        NormalizedReportDto dto = normalizer.normalize(overlong);
+        assertTrue(dto.isValid());
+        assertNull(dto.getDepthKm());
+        assertNull(dto.getMagMd());
+        assertNull(dto.getMagMl());
+        assertNull(dto.getMagMw());
+        assertNull(dto.getMagnitudeValue());
+        assertEquals(512, dto.getLocationText().length());
+        assertEquals(128, dto.getProvince().length());
+        assertEquals(128, dto.getDistrict().length());
+        assertEquals(128, dto.getNeighborhood().length());
+        assertEquals(64, dto.getSolutionQuality().length());
+    }
 }

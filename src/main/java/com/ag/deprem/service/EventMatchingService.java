@@ -13,17 +13,21 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Propagation;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.locks.ReentrantLock;
 
 @Service
 public class EventMatchingService {
@@ -35,6 +39,8 @@ public class EventMatchingService {
     private final EventGroupRepository groupRepository;
     private final EventGroupMemberRepository memberRepository;
     private final SourceReportRevisionRepository revisionRepository;
+    private final TransactionTemplate requiresNewTxTemplate;
+    private final ReentrantLock matchingLock = new ReentrantLock();
 
     private final long maxTimeDeltaSeconds;
     private final double maxDistanceKm;
@@ -45,6 +51,7 @@ public class EventMatchingService {
                                 EventGroupRepository groupRepository,
                                 EventGroupMemberRepository memberRepository,
                                 SourceReportRevisionRepository revisionRepository,
+                                PlatformTransactionManager transactionManager,
                                 @Value("${app.matching.time-window-seconds:120}") long maxTimeDeltaSeconds,
                                 @Value("${app.matching.max-distance-km:50.0}") double maxDistanceKm,
                                 @Value("${app.matching.auto-match-threshold:0.70}") double autoMatchThreshold,
@@ -53,6 +60,9 @@ public class EventMatchingService {
         this.groupRepository = groupRepository;
         this.memberRepository = memberRepository;
         this.revisionRepository = revisionRepository;
+        TransactionTemplate txTemplate = new TransactionTemplate(transactionManager);
+        txTemplate.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        this.requiresNewTxTemplate = txTemplate;
         this.maxTimeDeltaSeconds = maxTimeDeltaSeconds;
         this.maxDistanceKm = maxDistanceKm;
         this.autoMatchThreshold = autoMatchThreshold;
@@ -87,28 +97,38 @@ public class EventMatchingService {
 
     /**
      * Evaluates matches for a newly created or updated SourceReportRevision against other sources.
+     * Serialized across sources so concurrent AFAD/KOERI ingestion cannot collide on unique constraints.
      */
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void evaluateMatchesForReport(SourceReport report, SourceReportRevision currentRev) {
         if (report == null || currentRev == null) {
             return;
         }
+        matchingLock.lock();
+        try {
+            requiresNewTxTemplate.executeWithoutResult(status -> evaluateMatchesForReportInTx(report, currentRev));
+        } finally {
+            matchingLock.unlock();
+        }
+    }
 
+    private void evaluateMatchesForReportInTx(SourceReport report, SourceReportRevision currentRev) {
         Instant occurredAt = currentRev.getOccurredAt();
         Instant windowStart = occurredAt.minusSeconds(maxTimeDeltaSeconds);
         Instant windowEnd = occurredAt.plusSeconds(maxTimeDeltaSeconds);
 
         // Fetch current revisions of reports from any source within the inclusive time window
         List<SourceReportRevision> windowRevisions = revisionRepository.findAllCurrentRevisionsInclusiveBetween(windowStart, windowEnd);
+        Set<UUID> rejectedPartnerIds = findRejectedPartnerIds(report.getId());
 
         List<CandidateEvaluation> candidates = new ArrayList<>();
 
         for (SourceReportRevision otherRev : windowRevisions) {
             SourceReport otherReport = otherRev.getSourceReport();
 
-            // Disallow matching report from the same source or same report ID
+            // Disallow matching report from the same source, same report ID, or manually REJECTED pairs
             if (otherReport.getId().equals(report.getId()) ||
-                otherReport.getSource().equalsIgnoreCase(report.getSource())) {
+                otherReport.getSource().equalsIgnoreCase(report.getSource()) ||
+                rejectedPartnerIds.contains(otherReport.getId())) {
                 continue;
             }
 
@@ -167,7 +187,8 @@ public class EventMatchingService {
             String reason;
 
             if (isBest && mutualBest && marginSatisfied && candidate.getScore() >= autoMatchThreshold
-                    && !hasConflictingManualMatch(report.getId(), otherRep.getId())) {
+                    && !hasConflictingManualMatch(report.getId(), otherRep.getId())
+                    && !isProtectedManualPair(report.getId(), otherRep.getId())) {
                 status = "AUTO_MATCHED";
                 reason = String.format(Locale.ROOT, "Otomatik eşleşme (Skor: %.2f, Zaman farkı: %d sn, Mesafe: %.1f km)",
                         candidate.getScore(), candidate.getTimeDeltaSeconds(), candidate.getDistanceKm());
@@ -196,6 +217,27 @@ public class EventMatchingService {
         }
     }
 
+    private Set<UUID> findRejectedPartnerIds(UUID reportId) {
+        Set<UUID> rejected = new HashSet<>();
+        for (EventMatch m : matchRepository.findAllByReportId(reportId)) {
+            if ("REJECTED".equals(m.getStatus())) {
+                UUID partnerId = m.getLeftReport().getId().equals(reportId)
+                        ? m.getRightReport().getId()
+                        : m.getLeftReport().getId();
+                rejected.add(partnerId);
+            }
+        }
+        return rejected;
+    }
+
+    private boolean isProtectedManualPair(UUID reportIdA, UUID reportIdB) {
+        return matchRepository.findMatchBetweenReports(reportIdA, reportIdB)
+                .map(existing -> "MANUAL".equalsIgnoreCase(existing.getDecisionType())
+                        || "MANUAL_MATCHED".equals(existing.getStatus())
+                        || "REJECTED".equals(existing.getStatus()))
+                .orElse(false);
+    }
+
     private boolean isMutualBestMatch(SourceReport partnerReport, SourceReportRevision partnerRev,
                                       SourceReport targetReport) {
         Instant partnerTime = partnerRev.getOccurredAt();
@@ -203,13 +245,16 @@ public class EventMatchingService {
                 partnerTime.minusSeconds(maxTimeDeltaSeconds),
                 partnerTime.plusSeconds(maxTimeDeltaSeconds)
         );
+        Set<UUID> partnerRejectedIds = findRejectedPartnerIds(partnerReport.getId());
 
         double highestScore = -1.0;
         double secondHighestScore = -1.0;
         UUID bestReportId = null;
 
         for (SourceReportRevision rev : candidatesForPartner) {
-            if (rev.getSourceReport().getSource().equalsIgnoreCase(partnerReport.getSource())) {
+            SourceReport candidateReport = rev.getSourceReport();
+            if (candidateReport.getSource().equalsIgnoreCase(partnerReport.getSource())
+                    || partnerRejectedIds.contains(candidateReport.getId())) {
                 continue;
             }
 
@@ -227,7 +272,7 @@ public class EventMatchingService {
             if (s > highestScore) {
                 secondHighestScore = highestScore;
                 highestScore = s;
-                bestReportId = rev.getSourceReport().getId();
+                bestReportId = candidateReport.getId();
             } else if (s > secondHighestScore) {
                 secondHighestScore = s;
             }
@@ -331,18 +376,49 @@ public class EventMatchingService {
         Optional<EventGroupMember> memberBOpt = memberRepository.findBySourceReportId(reportB.getId());
 
         Instant now = Instant.now();
-        SourceReportRevision prefRev = revA.getSourceReport().getSource().equalsIgnoreCase("AFAD") ? revA : revB;
+        SourceReportRevision prefRev = reportA.getSource().equalsIgnoreCase("AFAD") ? revA : revB;
 
         if (memberAOpt.isPresent() && memberBOpt.isPresent()) {
             EventGroupMember memberA = memberAOpt.get();
             EventGroupMember memberB = memberBOpt.get();
             memberA.setSourceRevisionId(revA.getId());
             memberB.setSourceRevisionId(revB.getId());
+            EventGroup groupA = memberA.getEventGroup();
+            EventGroup groupB = memberB.getEventGroup();
+            if (groupA.getId().equals(groupB.getId())) {
+                memberRepository.save(memberA);
+                memberRepository.save(memberB);
+                refreshEventGroupMetadata(groupA, prefRev, now);
+                return;
+            }
+
+            // Merge distinct groups cleanly when one group can absorb the partner without source collision
+            boolean groupAHasBSource = memberRepository.findByEventGroupId(groupA.getId()).stream()
+                    .anyMatch(m -> !m.getSourceReport().getId().equals(reportB.getId())
+                            && m.getSourceReport().getSource().equalsIgnoreCase(reportB.getSource()));
+            if (!groupAHasBSource) {
+                memberRepository.save(memberA);
+                memberB.setEventGroup(groupA);
+                memberRepository.saveAndFlush(memberB);
+                cleanupDissolvedGroupIfNeeded(groupB);
+                refreshEventGroupMetadata(groupA, prefRev, now);
+                return;
+            }
+
+            boolean groupBHasASource = memberRepository.findByEventGroupId(groupB.getId()).stream()
+                    .anyMatch(m -> !m.getSourceReport().getId().equals(reportA.getId())
+                            && m.getSourceReport().getSource().equalsIgnoreCase(reportA.getSource()));
+            if (!groupBHasASource) {
+                memberRepository.save(memberB);
+                memberA.setEventGroup(groupB);
+                memberRepository.saveAndFlush(memberA);
+                cleanupDissolvedGroupIfNeeded(groupA);
+                refreshEventGroupMetadata(groupB, prefRev, now);
+                return;
+            }
+
             memberRepository.save(memberA);
             memberRepository.save(memberB);
-            if (memberA.getEventGroup().getId().equals(memberB.getEventGroup().getId())) {
-                refreshEventGroupMetadata(memberA.getEventGroup(), prefRev, now);
-            }
             return;
         }
 
@@ -420,6 +496,10 @@ public class EventMatchingService {
         memberRepository.delete(member);
         memberRepository.flush();
 
+        cleanupDissolvedGroupIfNeeded(group);
+    }
+
+    private void cleanupDissolvedGroupIfNeeded(EventGroup group) {
         List<EventGroupMember> remaining = memberRepository.findByEventGroupId(group.getId());
         if (remaining.isEmpty()) {
             groupRepository.delete(group);
@@ -447,23 +527,32 @@ public class EventMatchingService {
     /**
      * Re-evaluates matches when a revision changes by marking previous matches as SUPERSEDED.
      */
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void handleRevisionChange(SourceReport report, SourceReportRevision newRevision) {
-        List<EventMatch> existingMatches = matchRepository.findAllByReportId(report.getId());
-        Instant now = Instant.now();
-        for (EventMatch m : existingMatches) {
-            if ("AUTO_MATCHED".equals(m.getStatus()) || "CANDIDATE".equals(m.getStatus()) || "REVIEW_REQUIRED".equals(m.getStatus())) {
-                m.setStatus("SUPERSEDED");
-                m.setDecisionReason("Kaynak raporu güncellendi (Yeni Revizyon #" + newRevision.getRevisionNumber() + ")");
-                m.setUpdatedAt(now);
-                matchRepository.save(m);
-            }
+        if (report == null || newRevision == null) {
+            return;
         }
+        matchingLock.lock();
+        try {
+            requiresNewTxTemplate.executeWithoutResult(status -> {
+                List<EventMatch> existingMatches = matchRepository.findAllByReportId(report.getId());
+                Instant now = Instant.now();
+                for (EventMatch m : existingMatches) {
+                    if ("AUTO_MATCHED".equals(m.getStatus()) || "CANDIDATE".equals(m.getStatus()) || "REVIEW_REQUIRED".equals(m.getStatus())) {
+                        m.setStatus("SUPERSEDED");
+                        m.setDecisionReason("Kaynak raporu güncellendi (Yeni Revizyon #" + newRevision.getRevisionNumber() + ")");
+                        m.setUpdatedAt(now);
+                        matchRepository.save(m);
+                    }
+                }
 
-        // Clean up automatic group membership and any orphaned 1-member group
-        detachAutoGroupMembership(report.getId());
+                // Clean up automatic group membership and any orphaned 1-member group
+                detachAutoGroupMembership(report.getId());
 
-        evaluateMatchesForReport(report, newRevision);
+                evaluateMatchesForReportInTx(report, newRevision);
+            });
+        } finally {
+            matchingLock.unlock();
+        }
     }
 
     private double computeScore(long timeDelta, double distanceKm, Double depthDelta, Double magDelta) {

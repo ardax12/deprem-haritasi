@@ -57,7 +57,7 @@ class EarthquakeControllerTest {
                         .param("end", "2026-10-13T00:00:00Z"))
                 .andExpect(status().isOk())
                 .andExpect(header().exists("ETag"))
-                .andExpect(header().string("Cache-Control", "max-age=60, public, stale-while-revalidate=180"))
+                .andExpect(header().string("Cache-Control", "max-age=60, public, s-maxage=30, stale-while-revalidate=180"))
                 .andExpect(jsonPath("$.items").isArray())
                 .andExpect(jsonPath("$.freshness.source").value("ALL"))
                 .andExpect(jsonPath("$.page.size").exists())
@@ -382,5 +382,226 @@ class EarthquakeControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.items[0].id").value("afad:731199"))
                 .andExpect(jsonPath("$.items[2].id").value("afad:739555"));
+    }
+
+    @Autowired
+    private org.springframework.cache.CacheManager cacheManager;
+
+    @Test
+    void testRejectsInvalidSourceAndNonFiniteNumericParams() throws Exception {
+        mockMvc.perform(get("/api/v1/earthquakes")
+                        .param("source", "EVIL_ARBITRARY_SOURCE"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.title").value("Geçersiz Parametre"));
+
+        mockMvc.perform(get("/api/v1/earthquakes")
+                        .param("bbox", "NaN,36.0,37.0,39.0"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.title").value("Geçersiz Parametre"));
+
+        mockMvc.perform(get("/api/v1/earthquakes")
+                        .param("bbox", "35.0,Infinity,37.0,39.0"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.title").value("Geçersiz Parametre"));
+
+        mockMvc.perform(get("/api/v1/earthquakes")
+                        .param("minMagnitude", "NaN"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.title").value("Geçersiz Parametre"));
+
+        mockMvc.perform(get("/api/v1/earthquakes")
+                        .param("maxDepthKm", "Infinity"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.title").value("Geçersiz Parametre"));
+    }
+
+    @Test
+    void testPlaceFilterFoldsAllTurkishDiacriticsAcrossAfadAndKoeri() throws Exception {
+        AfadRawEventDto afadMugla = new AfadRawEventDto();
+        afadMugla.setEventId("731301");
+        afadMugla.setDate("2026-10-12T06:10:00");
+        afadMugla.setLatitude("37.2153");
+        afadMugla.setLongitude("28.3636");
+        afadMugla.setDepth("8.0");
+        afadMugla.setMagnitude("3.1");
+        afadMugla.setType("ML");
+        afadMugla.setLocation("Ula (Muğla)");
+        afadMugla.setProvince("Muğla");
+        afadMugla.setDistrict("Ula");
+        afadMugla.setCountry("Türkiye");
+        ingestionService.ingestAfadEvents(List.of(afadMugla));
+
+        com.ag.deprem.model.dto.KoeriRawEventDto koeriMaras = new com.ag.deprem.model.dto.KoeriRawEventDto(
+                "2026.10.12", "09:15:00", "37.5858", "36.9371", "7.0",
+                null, "3.3", null, "PAZARCIK (KAHRAMANMARAS)", "İlksel", "line-maras"
+        );
+        com.ag.deprem.model.dto.KoeriRawEventDto koeriCanakkale = new com.ag.deprem.model.dto.KoeriRawEventDto(
+                "2026.10.12", "09:20:00", "40.1553", "26.4142", "9.0",
+                null, "2.9", null, "AYVACIK (CANAKKALE)", "İlksel", "line-canakkale"
+        );
+        com.ag.deprem.model.dto.KoeriRawEventDto koeriDuzce = new com.ag.deprem.model.dto.KoeriRawEventDto(
+                "2026.10.12", "09:25:00", "40.8438", "31.1565", "6.5",
+                null, "2.8", null, "GOLYAKA (DUZCE)", "İlksel", "line-duzce"
+        );
+        ingestionService.ingestKoeriEvents(List.of(koeriMaras, koeriCanakkale, koeriDuzce));
+
+        // ASCII query matches AFAD Turkish diacritics (ğ)
+        mockMvc.perform(get("/api/v1/earthquakes")
+                        .param("start", "2026-10-11T00:00:00Z")
+                        .param("end", "2026-10-13T00:00:00Z")
+                        .param("place", "Mugla"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.items[0].id").value("afad:731301"));
+
+        // Turkish diacritic queries match KOERI ASCII locations (ş, ç, ü, ö)
+        for (String query : List.of("Kahramanmaraş", "KAHRAMANMARAŞ", "kahramanmaras")) {
+            mockMvc.perform(get("/api/v1/earthquakes")
+                            .param("start", "2026-10-11T00:00:00Z")
+                            .param("end", "2026-10-13T00:00:00Z")
+                            .param("place", query))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.items.length()").value(1))
+                    .andExpect(jsonPath("$.items[0].source").value("KOERI"));
+        }
+
+        mockMvc.perform(get("/api/v1/earthquakes")
+                        .param("start", "2026-10-11T00:00:00Z")
+                        .param("end", "2026-10-13T00:00:00Z")
+                        .param("place", "Çanakkale"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(1));
+
+        mockMvc.perform(get("/api/v1/earthquakes")
+                        .param("start", "2026-10-11T00:00:00Z")
+                        .param("end", "2026-10-13T00:00:00Z")
+                        .param("place", "Gölyaka"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(1));
+    }
+
+    @Test
+    void testNotFoundEarthquakeDetailIsNotCached() throws Exception {
+        cacheEvictionService.evictAllEarthquakeCaches();
+        String missingId = "afad:not-found-probe-999999";
+
+        mockMvc.perform(get("/api/v1/earthquakes/" + missingId))
+                .andExpect(status().isNotFound());
+
+        var detailCache = cacheManager.getCache(com.ag.deprem.config.CacheConfig.CACHE_EARTHQUAKE_DETAIL);
+        assertNotNull(detailCache);
+        assertNull(detailCache.get(missingId),
+                "404 Optional.empty() detail lookups must never be cached in Caffeine");
+    }
+
+    @Test
+    void testCanonicalWindowPollingHitsCaffeineCacheAndReturns304WithEtag() throws Exception {
+        // Seed a recent earthquake inside the last 24h window
+        var formatter = java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss")
+                .withZone(java.time.ZoneOffset.UTC);
+        AfadRawEventDto recent = new AfadRawEventDto();
+        recent.setEventId("739888");
+        recent.setDate(formatter.format(java.time.Instant.now().minus(1, java.time.temporal.ChronoUnit.HOURS)));
+        recent.setLatitude("38.45");
+        recent.setLongitude("27.15");
+        recent.setDepth("8.0");
+        recent.setMagnitude("3.4");
+        recent.setType("ML");
+        recent.setLocation("Bornova (İzmir)");
+        recent.setProvince("İzmir");
+        recent.setDistrict("Bornova");
+        recent.setCountry("Türkiye");
+        ingestionService.ingestAfadEvents(List.of(recent));
+        cacheEvictionService.evictAllEarthquakeCaches();
+
+        MockMvc etagMvc = MockMvcBuilders.webAppContextSetup(webApplicationContext)
+                .addFilter(new org.springframework.web.filter.ShallowEtagHeaderFilter())
+                .build();
+
+        org.hibernate.stat.Statistics stats = entityManagerFactory
+                .unwrap(org.hibernate.SessionFactory.class)
+                .getStatistics();
+        boolean prevEnabled = stats.isStatisticsEnabled();
+        stats.setStatisticsEnabled(true);
+        try {
+            // Cold canonical window call
+            var firstResult = etagMvc.perform(get("/api/v1/earthquakes")
+                            .param("window", "24h")
+                            .param("page", "0")
+                            .param("pageSize", "200"))
+                    .andExpect(status().isOk())
+                    .andExpect(header().exists("ETag"))
+                    .andExpect(jsonPath("$.items[0].id").value("afad:739888"))
+                    .andReturn();
+            String etag = firstResult.getResponse().getHeader("ETag");
+            assertNotNull(etag);
+
+            // Warm canonical window call with If-None-Match -> 0 SQL queries + HTTP 304
+            stats.clear();
+            etagMvc.perform(get("/api/v1/earthquakes")
+                            .param("window", "24h")
+                            .param("page", "0")
+                            .param("pageSize", "200")
+                            .header("If-None-Match", etag))
+                    .andExpect(status().isNotModified());
+            assertEquals(0, stats.getPrepareStatementCount(),
+                    "Warm ?window=24h poll must hit Caffeine cache with 0 SQL statements");
+        } finally {
+            stats.setStatisticsEnabled(prevEnabled);
+        }
+
+        // Invalid window parameter -> 400 ProblemDetail
+        mockMvc.perform(get("/api/v1/earthquakes")
+                        .param("window", "999d"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.title").value("Geçersiz Parametre"));
+    }
+
+    @Test
+    void testSargableMagnitudeTypeMatchesAfadMwAndKoeriMwWhilePreservingCasing() throws Exception {
+        AfadRawEventDto afadMw = new AfadRawEventDto();
+        afadMw.setEventId("731401");
+        afadMw.setDate("2026-10-12T06:30:00");
+        afadMw.setLatitude("38.42");
+        afadMw.setLongitude("27.14");
+        afadMw.setDepth("9.5");
+        afadMw.setMagnitude("4.7");
+        afadMw.setType("Mw");
+        afadMw.setLocation("Karaburun (İzmir)");
+        afadMw.setProvince("İzmir");
+        afadMw.setDistrict("Karaburun");
+        afadMw.setCountry("Türkiye");
+        ingestionService.ingestAfadEvents(List.of(afadMw));
+
+        com.ag.deprem.model.dto.KoeriRawEventDto koeriMw = new com.ag.deprem.model.dto.KoeriRawEventDto(
+                "2026.10.12", "09:35:00", "38.40", "27.10", "10.0",
+                null, "4.5", "4.8", "EGE DENIZI", "İlksel", "line-mw"
+        );
+        ingestionService.ingestKoeriEvents(List.of(koeriMw));
+
+        mockMvc.perform(get("/api/v1/earthquakes")
+                        .param("start", "2026-10-11T00:00:00Z")
+                        .param("end", "2026-10-13T00:00:00Z")
+                        .param("magnitudeType", "MW"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(2));
+
+        mockMvc.perform(get("/api/v1/earthquakes")
+                        .param("start", "2026-10-11T00:00:00Z")
+                        .param("end", "2026-10-13T00:00:00Z")
+                        .param("magnitudeType", "Mw")
+                        .param("source", "AFAD"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.items[0].magnitude.type").value("Mw"));
+
+        mockMvc.perform(get("/api/v1/earthquakes")
+                        .param("start", "2026-10-11T00:00:00Z")
+                        .param("end", "2026-10-13T00:00:00Z")
+                        .param("magnitudeType", "mw")
+                        .param("source", "KOERI"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.items[0].magnitude.type").value("MW"));
     }
 }

@@ -17,7 +17,7 @@ public interface EventMatchRepository extends JpaRepository<EventMatch, UUID> {
     @Query("SELECT m FROM EventMatch m WHERE (m.leftReport.id = :r1 AND m.rightReport.id = :r2) OR (m.leftReport.id = :r2 AND m.rightReport.id = :r1)")
     Optional<EventMatch> findMatchBetweenReports(@Param("r1") UUID reportId1, @Param("r2") UUID reportId2);
 
-    @Query("SELECT m FROM EventMatch m WHERE m.leftReport.id = :reportId OR m.rightReport.id = :reportId")
+    @Query("SELECT m FROM EventMatch m JOIN FETCH m.leftReport JOIN FETCH m.rightReport WHERE m.leftReport.id = :reportId OR m.rightReport.id = :reportId")
     List<EventMatch> findAllByReportId(@Param("reportId") UUID reportId);
 
     @Query("SELECT m FROM EventMatch m JOIN FETCH m.leftReport JOIN FETCH m.rightReport WHERE (m.leftReport.id IN :reportIds OR m.rightReport.id IN :reportIds) AND m.status IN ('AUTO_MATCHED', 'MANUAL_MATCHED')")

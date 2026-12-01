@@ -62,6 +62,10 @@ public class KoeriScheduledPoller {
                 statusTracker.recordSuccess("KOERI", Instant.now());
                 cacheEvictionService.evictStatusCache();
             }
+        } catch (KoeriApiClient.KoeriApiException e) {
+            // KoeriApiClient already recorded the failure in SourceStatusTracker.
+            log.error("Error during scheduled KOERI sync: {}", e.getMessage(), e);
+            cacheEvictionService.evictStatusCache();
         } catch (Exception e) {
             log.error("Error during scheduled KOERI sync: {}", e.getMessage(), e);
             statusTracker.recordFailure("KOERI", Instant.now(), e.getMessage());

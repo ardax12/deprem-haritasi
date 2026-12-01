@@ -17,9 +17,9 @@ import java.util.List;
 public class SeoController {
 
     private final IndexNowService indexNowService;
-
-    @Value("${app.site.base-url:}")
-    private String baseUrl;
+    private final String baseUrl;
+    private final java.util.Set<String> allowedHosts;
+    private final String fallbackOrigin;
 
     public static final List<String> TURKISH_PROVINCE_SLUGS = List.of(
             "adana", "adiyaman", "afyonkarahisar", "agri", "amasya", "ankara", "antalya", "artvin", "aydin", "balikesir",
@@ -32,8 +32,29 @@ public class SeoController {
             "kirikkale", "batman", "sirnak", "bartin", "ardahan", "igdir", "yalova", "karabuk", "kilis", "osmaniye", "duzce"
     );
 
-    public SeoController(IndexNowService indexNowService) {
+    public SeoController(
+            IndexNowService indexNowService,
+            @Value("${app.site.base-url:}") String baseUrl,
+            @Value("${app.site.allowed-hosts:depremharitasi.net,www.depremharitasi.net,localhost,127.0.0.1}") List<String> allowedHosts) {
         this.indexNowService = indexNowService;
+        this.baseUrl = baseUrl != null ? baseUrl.trim() : "";
+        java.util.LinkedHashSet<String> normalized = new java.util.LinkedHashSet<>();
+        if (allowedHosts != null) {
+            for (String h : allowedHosts) {
+                if (h != null && !h.isBlank()) {
+                    String candidate = h.trim().toLowerCase(java.util.Locale.ROOT);
+                    if (candidate.matches("^[a-z0-9.-]+$")) {
+                        normalized.add(candidate);
+                    }
+                }
+            }
+        }
+        this.allowedHosts = java.util.Collections.unmodifiableSet(normalized);
+        this.fallbackOrigin = normalized.stream()
+                .filter(h -> !"localhost".equals(h) && !"127.0.0.1".equals(h))
+                .findFirst()
+                .map(h -> "https://" + h)
+                .orElse("https://depremharitasi.net");
     }
 
     @GetMapping(value = "/sitemap.xml", produces = MediaType.APPLICATION_XML_VALUE)
@@ -196,25 +217,27 @@ public class SeoController {
     }
 
     private String resolveBaseUrl(HttpServletRequest request) {
-        if (baseUrl != null && !baseUrl.isBlank()) {
+        if (!baseUrl.isEmpty()) {
             return baseUrl.replaceAll("/+$", "");
         }
 
-        // Never trust client-spoofable X-Forwarded-Host when app.site.base-url is unset.
+        // Never trust client-spoofable X-Forwarded-Host or arbitrary Host headers when app.site.base-url is unset.
+        String host = request.getServerName();
+        String normalizedHost = host != null ? host.trim().toLowerCase(java.util.Locale.ROOT) : "";
+        if (normalizedHost.isEmpty()
+                || !normalizedHost.matches("^[a-z0-9.-]+$")
+                || !allowedHosts.contains(normalizedHost)) {
+            return fallbackOrigin;
+        }
+
         String proto = request.getScheme();
         if (proto == null || (!"http".equalsIgnoreCase(proto) && !"https".equalsIgnoreCase(proto))) {
             proto = "https";
         }
         proto = proto.toLowerCase(java.util.Locale.ROOT);
 
-        String host = request.getServerName();
         int port = request.getServerPort();
-        if (host == null || !host.matches("^[a-zA-Z0-9.-]+$")) {
-            host = "localhost";
-            port = 8080;
-        }
-
         boolean defaultPort = ("http".equals(proto) && port == 80) || ("https".equals(proto) && port == 443) || port <= 0;
-        return defaultPort ? (proto + "://" + host) : (proto + "://" + host + ":" + port);
+        return defaultPort ? (proto + "://" + normalizedHost) : (proto + "://" + normalizedHost + ":" + port);
     }
 }

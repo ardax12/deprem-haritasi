@@ -5,9 +5,13 @@ import com.github.benmanes.caffeine.cache.Caffeine;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.Deque;
+import java.util.HexFormat;
 
 /**
  * Lightweight bounded in-memory sliding-window rate limiter per client IP
@@ -30,6 +34,7 @@ public class FeltReportRateLimiter {
     }
 
     private static final long WINDOW_MILLIS = 60_000L;
+    static final int MAX_KEY_LENGTH = 64;
     private final int maxRequestsPerMinute;
     private final Cache<String, Deque<Long>> requestWindows;
 
@@ -43,7 +48,7 @@ public class FeltReportRateLimiter {
     }
 
     public boolean tryAcquire(String clientKey) {
-        String key = (clientKey == null || clientKey.isBlank()) ? "unknown" : clientKey.trim();
+        String key = normalizeKey(clientKey);
         long now = System.currentTimeMillis();
         Deque<Long> timestamps = requestWindows.get(key, ignored -> new ArrayDeque<>());
         synchronized (timestamps) {
@@ -55,6 +60,23 @@ public class FeltReportRateLimiter {
             }
             timestamps.addLast(now);
             return true;
+        }
+    }
+
+    static String normalizeKey(String clientKey) {
+        if (clientKey == null || clientKey.isBlank()) {
+            return "unknown";
+        }
+        String trimmed = clientKey.trim();
+        if (trimmed.length() <= MAX_KEY_LENGTH) {
+            return trimmed;
+        }
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            byte[] hash = digest.digest(trimmed.getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(hash);
+        } catch (NoSuchAlgorithmException e) {
+            return trimmed.substring(0, MAX_KEY_LENGTH);
         }
     }
 

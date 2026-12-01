@@ -1,6 +1,8 @@
 package com.ag.deprem.model.entity;
 
+import com.ag.deprem.service.TurkishTextNormalizer;
 import jakarta.persistence.*;
+import org.springframework.data.domain.Persistable;
 import java.time.Instant;
 import java.util.UUID;
 
@@ -8,11 +10,14 @@ import java.util.UUID;
 @Table(name = "source_report_revision", uniqueConstraints = {
     @UniqueConstraint(name = "uq_report_revision", columnNames = {"source_report_id", "revision_number"})
 })
-public class SourceReportRevision {
+public class SourceReportRevision implements Persistable<UUID> {
 
     @Id
     @Column(name = "id", nullable = false)
     private UUID id;
+
+    @Transient
+    private boolean isNew = true;
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "source_report_id", nullable = false)
@@ -54,6 +59,9 @@ public class SourceReportRevision {
     @Column(name = "neighborhood", length = 128)
     private String neighborhood;
 
+    @Column(name = "search_text", length = 800)
+    private String searchText;
+
     @Column(name = "source_payload_hash", nullable = false, length = 64)
     private String sourcePayloadHash;
 
@@ -81,12 +89,38 @@ public class SourceReportRevision {
     public SourceReportRevision() {
     }
 
+    @PrePersist
+    @PreUpdate
+    void syncSearchText() {
+        this.searchText = TurkishTextNormalizer.buildSearchText(locationText, province, district);
+    }
+
+    @Override
     public UUID getId() {
         return id;
     }
 
+    @Override
+    public boolean isNew() {
+        return isNew;
+    }
+
+    @PostLoad
+    @PostPersist
+    void markNotNew() {
+        this.isNew = false;
+    }
+
     public void setId(UUID id) {
         this.id = id;
+    }
+
+    public String getSearchText() {
+        return searchText;
+    }
+
+    public void setSearchText(String searchText) {
+        this.searchText = searchText;
     }
 
     public SourceReport getSourceReport() {

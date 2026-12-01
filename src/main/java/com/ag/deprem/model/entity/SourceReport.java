@@ -1,6 +1,7 @@
 package com.ag.deprem.model.entity;
 
 import jakarta.persistence.*;
+import org.springframework.data.domain.Persistable;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -10,11 +11,14 @@ import java.util.UUID;
 @Table(name = "source_report", uniqueConstraints = {
     @UniqueConstraint(name = "uq_source_event", columnNames = {"source", "source_event_id"})
 })
-public class SourceReport {
+public class SourceReport implements Persistable<UUID> {
 
     @Id
     @Column(name = "id", nullable = false)
     private UUID id;
+
+    @Transient
+    private boolean isNew = true;
 
     @Column(name = "source", nullable = false, length = 32)
     private String source;
@@ -51,8 +55,20 @@ public class SourceReport {
         this.lastSeenAt = lastSeenAt;
     }
 
+    @Override
     public UUID getId() {
         return id;
+    }
+
+    @Override
+    public boolean isNew() {
+        return isNew;
+    }
+
+    @PostLoad
+    @PostPersist
+    void markNotNew() {
+        this.isNew = false;
     }
 
     public void setId(UUID id) {

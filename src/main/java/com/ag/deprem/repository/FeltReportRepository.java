@@ -25,16 +25,16 @@ public interface FeltReportRepository extends JpaRepository<FeltReport, UUID> {
     @Query("SELECT r FROM FeltReport r WHERE r.sourceReport.id IN :reportIds ORDER BY r.reportedAt DESC")
     List<FeltReport> findReportsForReports(@Param("reportIds") Collection<UUID> reportIds);
 
-    @Query("SELECT COUNT(r), COALESCE(AVG(r.calculatedIntensity), 0.0) FROM FeltReport r WHERE r.sourceReport.id IN :reportIds")
+    @Query("SELECT count(r), coalesce(avg(r.calculatedIntensity), 0.0) FROM FeltReport r WHERE r.sourceReport.id IN :reportIds")
     List<Object[]> getIntensitySummary(@Param("reportIds") Collection<UUID> reportIds);
 
-    @Query("SELECT r.province, COUNT(r), COALESCE(AVG(r.calculatedIntensity), 0.0) FROM FeltReport r " +
-           "WHERE r.sourceReport.id IN :reportIds AND r.province IS NOT NULL AND TRIM(r.province) != '' " +
-           "GROUP BY r.province ORDER BY COUNT(r) DESC")
+    @Query("SELECT r.province, count(r), coalesce(avg(r.calculatedIntensity), 0.0) FROM FeltReport r " +
+           "WHERE r.sourceReport.id IN :reportIds AND r.province IS NOT NULL AND trim(r.province) != '' " +
+           "GROUP BY r.province ORDER BY count(r) DESC")
     List<Object[]> findProvinceStats(@Param("reportIds") Collection<UUID> reportIds, Pageable pageable);
 
-    @Query("SELECT r.reaction, COUNT(r) FROM FeltReport r " +
-           "WHERE r.sourceReport.id IN :reportIds AND r.reaction IS NOT NULL AND TRIM(r.reaction) != '' " +
-           "GROUP BY r.reaction ORDER BY COUNT(r) DESC")
+    @Query("SELECT r.reaction, count(r) FROM FeltReport r " +
+           "WHERE r.sourceReport.id IN :reportIds AND r.reaction IS NOT NULL AND trim(r.reaction) != '' " +
+           "GROUP BY r.reaction ORDER BY count(r) DESC")
     List<Object[]> findDominantReaction(@Param("reportIds") Collection<UUID> reportIds, Pageable pageable);
 }

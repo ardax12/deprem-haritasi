@@ -30,6 +30,7 @@ public class EarthquakeController {
     public ResponseEntity<EarthquakesListResponseDto> listEarthquakes(
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant start,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant end,
+            @RequestParam(required = false) String window,
             @RequestParam(required = false) Double minMagnitude,
             @RequestParam(required = false) Double maxMagnitude,
             @RequestParam(required = false) String magnitudeType,
@@ -49,14 +50,22 @@ public class EarthquakeController {
             throw new IllegalArgumentException("Parametre 'page' negatif olamaz");
         }
         int boundedPageSize = Math.min(Math.max(pageSize, 1), 500);
+        String normalizedSource = EarthquakeQueryService.normalizeAndValidateSource(source);
+        String normalizedWindow = EarthquakeQueryService.normalizeAndValidateWindow(window);
+        String normalizedPlace = (place != null && !place.isBlank()) ? place.trim() : null;
+        String normalizedMagnitudeType = (magnitudeType != null && !magnitudeType.isBlank()) ? magnitudeType.trim() : null;
+        String normalizedBbox = (bbox != null && !bbox.isBlank()) ? bbox.trim() : null;
+        String normalizedSort = (sort != null && !sort.isBlank()) ? sort.trim() : null;
 
         EarthquakesListResponseDto response = queryService.queryEarthquakes(
-                start, end, minMagnitude, maxMagnitude, magnitudeType,
-                minDepthKm, maxDepthKm, bbox, place, source, page, boundedPageSize, sort
+                start, end, normalizedWindow, minMagnitude, maxMagnitude, normalizedMagnitudeType,
+                minDepthKm, maxDepthKm, normalizedBbox, normalizedPlace, normalizedSource,
+                page, boundedPageSize, normalizedSort
         );
 
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.maxAge(60, TimeUnit.SECONDS)
+                        .sMaxAge(30, TimeUnit.SECONDS)
                         .cachePublic()
                         .staleWhileRevalidate(180, TimeUnit.SECONDS))
                 .body(response);
@@ -69,6 +78,7 @@ public class EarthquakeController {
 
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.maxAge(60, TimeUnit.SECONDS)
+                        .sMaxAge(30, TimeUnit.SECONDS)
                         .cachePublic()
                         .staleWhileRevalidate(180, TimeUnit.SECONDS))
                 .body(detail);

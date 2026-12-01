@@ -69,6 +69,17 @@ public class SourceStatusTracker {
         return states.computeIfAbsent(source.toUpperCase(java.util.Locale.ROOT), SourceState::new);
     }
 
+    private SourceState findSourceState(String source) {
+        if (source == null || source.isBlank()) {
+            return null;
+        }
+        return states.get(source.trim().toUpperCase(java.util.Locale.ROOT));
+    }
+
+    int getTrackedSourceCount() {
+        return states.size();
+    }
+
     public void recordSuccess(String source, Instant time) {
         getSourceState(source).recordSuccess(time);
     }
@@ -82,11 +93,13 @@ public class SourceStatusTracker {
     }
 
     public String getFreshnessStatus(String source, Instant now) {
-        return getSourceState(source).getFreshnessStatus(now);
+        SourceState state = findSourceState(source);
+        return state != null ? state.getFreshnessStatus(now) : "delayed";
     }
 
     public Instant getLastSuccessfulFetchAt(String source) {
-        return getSourceState(source).getLastSuccessfulFetchAt();
+        SourceState state = findSourceState(source);
+        return state != null ? state.getLastSuccessfulFetchAt() : null;
     }
 
     // --- Backward compatibility methods (defaults to AFAD) ---
