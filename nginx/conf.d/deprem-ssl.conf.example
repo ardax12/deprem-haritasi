@@ -2,13 +2,22 @@
 # Activate by placing fullchain.pem & privkey.pem under ./nginx/ssl/live/
 # and renaming this file to deprem-ssl.conf
 
+# Reject TLS requests with unknown SNI / Host headers
+server {
+    listen 443 ssl default_server;
+    listen [::]:443 ssl default_server;
+    server_name _;
+    ssl_reject_handshake on;
+}
+
 server {
     listen 443 ssl;
     listen [::]:443 ssl;
     http2 on;
-    server_name _;
+    server_name depremharitasi.net www.depremharitasi.net;
 
     set $forwarded_proto https;
+    set $hsts_header "max-age=63072000; includeSubDomains; preload";
 
     ssl_certificate /etc/nginx/ssl/live/fullchain.pem;
     ssl_certificate_key /etc/nginx/ssl/live/privkey.pem;
@@ -21,11 +30,8 @@ server {
     ssl_session_cache shared:SSL:10m;
     ssl_session_tickets off;
 
-    # Security Headers
-    add_header Strict-Transport-Security "max-age=63072000; includeSubDomains; preload" always;
-    add_header X-Frame-Options "SAMEORIGIN" always;
-    add_header X-Content-Type-Options "nosniff" always;
-    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+    # Security Headers (also re-included in locations that define add_header)
+    include /etc/nginx/snippets/security-headers.conf;
 
     include /etc/nginx/snippets/deprem-locations.conf;
 }

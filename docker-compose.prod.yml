@@ -6,6 +6,7 @@ services:
     image: postgres:16-alpine
     container_name: deprem_postgres
     restart: unless-stopped
+    mem_limit: 1g
     command:
       - postgres
       - -c
@@ -45,6 +46,7 @@ services:
       dockerfile: Dockerfile
     container_name: deprem_app
     restart: unless-stopped
+    mem_limit: 1536m
     depends_on:
       postgres:
         condition: service_healthy
@@ -61,6 +63,7 @@ services:
       KOERI_SYNC_INTERVAL_MS: ${KOERI_SYNC_INTERVAL_MS:-180000}
       KOERI_PAGE_URL: ${KOERI_PAGE_URL:-http://www.koeri.boun.edu.tr/scripts/lst0.asp}
       APP_SITE_BASE_URL: ${APP_SITE_BASE_URL:-https://depremharitasi.net}
+      APP_SITE_ALLOWED_HOSTS: ${APP_SITE_ALLOWED_HOSTS:-depremharitasi.net,www.depremharitasi.net}
       APP_RETENTION_ENABLED: ${APP_RETENTION_ENABLED:-true}
       APP_RETENTION_DAYS: ${APP_RETENTION_DAYS:-30}
       APP_ADMIN_API_KEY: ${APP_ADMIN_API_KEY:-}
@@ -69,15 +72,17 @@ services:
       APP_SECURITY_SALT: ${APP_SECURITY_SALT:?Felt report salt must be set in .env}
       APP_SECURITY_TRUST_X_REAL_IP: "${APP_SECURITY_TRUST_X_REAL_IP:-true}"
       APP_SECURITY_TRUST_CF_CONNECTING_IP: "${APP_SECURITY_TRUST_CF_CONNECTING_IP:-false}"
+      APP_SECURITY_TRUST_X_FORWARDED_FOR: "${APP_SECURITY_TRUST_X_FORWARDED_FOR:-false}"
       APP_SECURITY_FELT_RATE_LIMIT_PER_MINUTE: ${APP_SECURITY_FELT_RATE_LIMIT_PER_MINUTE:-10}
-      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-https://localhost}
-      JAVA_OPTS: ${JAVA_OPTS:--XX:+UseContainerSupport -XX:MaxRAMPercentage=75.0}
+      APP_SECURITY_ADMIN_RATE_LIMIT_PER_MINUTE: ${APP_SECURITY_ADMIN_RATE_LIMIT_PER_MINUTE:-10}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-https://depremharitasi.net,https://www.depremharitasi.net}
+      JAVA_OPTS: ${JAVA_OPTS:--XX:+UseContainerSupport -XX:MaxRAMPercentage=75.0 -XX:+ExitOnOutOfMemoryError}
     volumes:
       - archive_data:/app/archive
     expose:
       - "8080"
     healthcheck:
-      test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://localhost:8080/actuator/health || exit 1"]
+      test: ["CMD-SHELL", "wget -q -T 4 --tries=1 --spider http://localhost:8080/actuator/health/readiness || exit 1"]
       interval: 15s
       timeout: 5s
       retries: 5
@@ -94,9 +99,10 @@ services:
   # Nginx Reverse Proxy with Micro-Cache, Rate Limiting & SSL
   # ----------------------------------------------------
   nginx:
-    image: nginx:alpine
+    image: nginx:1.27-alpine
     container_name: deprem_nginx
     restart: unless-stopped
+    mem_limit: 256m
     ports:
       - "80:80"
       - "443:443"
@@ -110,6 +116,12 @@ services:
     depends_on:
       app:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -T 4 --tries=1 --spider http://127.0.0.1/nginx-health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
     logging:
       driver: json-file
       options:
