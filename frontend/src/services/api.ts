@@ -35,11 +35,19 @@ export async function fetchEarthquakes(
   timeWindow?: TimeWindow,
   signal?: AbortSignal
 ): Promise<EarthquakesResponse> {
-  const window = timeWindow ?? computeTimeWindow(filters.timeRange);
-
   const query = new URLSearchParams();
-  query.set('start', window.start);
-  query.set('end', window.end);
+  if (timeWindow) {
+    query.set('start', timeWindow.start);
+    query.set('end', timeWindow.end);
+  } else if (page === 0) {
+    // Canonical relative window URL for page-0 polling so identical URLs hit
+    // browser ETag 304 Not Modified, CDN / Nginx micro-cache, and Caffeine cache.
+    query.set('window', filters.timeRange);
+  } else {
+    const computed = computeTimeWindow(filters.timeRange);
+    query.set('start', computed.start);
+    query.set('end', computed.end);
+  }
   query.set('page', page.toString());
   query.set('pageSize', '200');
   query.set('sort', filters.sortBy);

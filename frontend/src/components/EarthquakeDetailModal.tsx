@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useRef } from 'react';
+import React, { useCallback, useEffect, useState, useRef } from 'react';
 import type { EarthquakeItem, EarthquakeDetail } from '../types/earthquake';
 import { fetchEarthquakeDetail } from '../services/api';
 import { parseItemLocation } from '../utils/locationHelper';
@@ -56,6 +56,7 @@ export const EarthquakeDetailModal: React.FC<EarthquakeDetailModalProps> = ({
   const closeBtnRef = useRef<HTMLButtonElement>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
   const copyTimerRef = useRef<number | null>(null);
+  const detailAbortRef = useRef<AbortController | null>(null);
 
   const activeItem = detail ? detail.current : item;
   const parsedLoc = activeItem ? parseItemLocation(activeItem) : null;
@@ -124,26 +125,41 @@ export const EarthquakeDetailModal: React.FC<EarthquakeDetailModalProps> = ({
   };
 
   const itemId = item?.id;
-  useEffect(() => {
-    if (!itemId) return;
 
+  const fetchDetailForId = useCallback((targetId: string) => {
+    detailAbortRef.current?.abort();
     const controller = new AbortController();
+    detailAbortRef.current = controller;
 
-    fetchEarthquakeDetail(itemId, controller.signal)
+    fetchEarthquakeDetail(targetId, controller.signal)
       .then((res) => {
+        if (controller.signal.aborted) return;
         setDetail(res);
+        setError(null);
         setLoading(false);
       })
       .catch((err: unknown) => {
-        if (err instanceof Error && err.name === 'AbortError') return;
+        if (controller.signal.aborted || (err instanceof Error && err.name === 'AbortError')) return;
         setError(err instanceof Error ? err.message : 'Detaylar yüklenemedi');
         setLoading(false);
       });
+  }, []);
+
+  const handleRetryDetail = () => {
+    if (!itemId) return;
+    setError(null);
+    setLoading(true);
+    fetchDetailForId(itemId);
+  };
+
+  useEffect(() => {
+    if (!itemId) return;
+    fetchDetailForId(itemId);
 
     return () => {
-      controller.abort();
+      detailAbortRef.current?.abort();
     };
-  }, [itemId]);
+  }, [itemId, fetchDetailForId]);
 
   useEffect(() => {
     if (!item) return;
@@ -211,12 +227,12 @@ export const EarthquakeDetailModal: React.FC<EarthquakeDetailModalProps> = ({
     };
   }, [item, onClose, nestedWizardOpen]);
 
-  if (!item || !parsedLoc) return null;
+  if (!item || !activeItem || !parsedLoc) return null;
 
-  const sourceShort = formatSourceLabel(detail?.current.source ?? item.source);
-  const magValue = detail?.current.magnitude?.value;
+  const sourceShort = formatSourceLabel(activeItem.source);
+  const magValue = activeItem.magnitude?.value;
   const hasMagValue = magValue !== null && magValue !== undefined;
-  const hasDepth = detail?.current.depthKm !== null && detail?.current.depthKm !== undefined;
+  const hasDepth = activeItem.depthKm !== null && activeItem.depthKm !== undefined;
 
   return (
     <div className="modal-backdrop" onClick={onClose} role="dialog" aria-modal="true" aria-labelledby="modal-title">
@@ -267,314 +283,321 @@ export const EarthquakeDetailModal: React.FC<EarthquakeDetailModalProps> = ({
 
         <div className="modal-body">
           {loading && (
-            <div className="modal-loader">
+            <div className="modal-loader modal-loader-inline" role="status" aria-live="polite">
               <div className="loader-spinner" />
-              <p>Olay verileri ve revizyon geçmişi alınıyor...</p>
+              <p>Revizyon geçmişi ve eşleşen kaynak bilgileri alınıyor...</p>
             </div>
           )}
 
           {error && (
             <div className="modal-error" role="alert">
-              <IconAlertTriangle size={16} />
-              <span>{error}</span>
+              <div className="modal-error-content">
+                <IconAlertTriangle size={16} />
+                <span>Revizyon geçmişi ve eşleşme detayı alınamadı: {error}</span>
+              </div>
+              <button
+                type="button"
+                className="btn-error-retry modal-error-retry"
+                onClick={handleRetryDetail}
+              >
+                Tekrar Dene
+              </button>
             </div>
           )}
 
-          {!loading && detail && (
-            <div className="modal-content-grid">
-              <div className={`modal-metric-card modal-metric-mag ${getMagClass(magValue)}`}>
-                <span className="metric-label">Büyüklük</span>
-                <span className="metric-value-huge tabular-nums">
-                  {formatMagnitudeValue(magValue)}
-                  {hasMagValue && detail.current.magnitude?.type ? (
-                    <small>{detail.current.magnitude.type}</small>
-                  ) : null}
-                </span>
-                <span className="metric-hint">
-                  Kaynak: <strong>{sourceShort}</strong>
-                  {detail.current.solutionQuality ? ` (${formatSolutionQuality(detail.current.solutionQuality)})` : ''}
-                </span>
-              </div>
+          <div className="modal-content-grid">
+            <div className={`modal-metric-card modal-metric-mag ${getMagClass(magValue)}`}>
+              <span className="metric-label">Büyüklük</span>
+              <span className="metric-value-huge tabular-nums">
+                {formatMagnitudeValue(magValue)}
+                {hasMagValue && activeItem.magnitude?.type ? (
+                  <small>{activeItem.magnitude.type}</small>
+                ) : null}
+              </span>
+              <span className="metric-hint">
+                Kaynak: <strong>{sourceShort}</strong>
+                {activeItem.solutionQuality ? ` (${formatSolutionQuality(activeItem.solutionQuality)})` : ''}
+              </span>
+            </div>
 
-              <div className="modal-metric-card">
-                <span className="metric-label">Odak Derinliği</span>
-                <span className="metric-value-huge tabular-nums">
-                  {hasDepth ? detail.current.depthKm : 'Raporlanmadı'}
-                  {hasDepth ? <small>km</small> : null}
-                </span>
-                <span className="metric-hint">Yeraltı derinliği</span>
-              </div>
+            <div className="modal-metric-card">
+              <span className="metric-label">Odak Derinliği</span>
+              <span className="metric-value-huge tabular-nums">
+                {hasDepth ? activeItem.depthKm : 'Raporlanmadı'}
+                {hasDepth ? <small>km</small> : null}
+              </span>
+              <span className="metric-hint">Yeraltı derinliği</span>
+            </div>
 
-              <div className="full-width">
-                <FeltSummaryCard item={detail.current} onWizardOpenChange={setNestedWizardOpen} />
-              </div>
+            <div className="full-width">
+              <FeltSummaryCard item={activeItem} onWizardOpenChange={setNestedWizardOpen} />
+            </div>
 
-              <div className="modal-info-section full-width">
-                <h3 className="section-title">Konum ve Koordinat Bilgileri</h3>
-                {parsedLoc.isLake ? (
-                  <div className="info-grid">
-                    <div className="info-item">
-                      <span className="info-label">Deprem Ortamı:</span>
-                      <span className="info-val highlight-lake"><IconLake size={14} /> Göl İçi Deprem</span>
-                    </div>
-                    <div className="info-item">
-                      <span className="info-label">Göl / Havza:</span>
-                      <span className="info-val">{parsedLoc.region}</span>
-                    </div>
-                    <div className="info-item">
-                      <span className="info-label">En Yakın Kıyı / Şehir:</span>
-                      <span className="info-val">{parsedLoc.nearestSettlement || detail.current.district || '-'}</span>
-                    </div>
-                    <div className="info-item">
-                      <span className="info-label">Kıyıya Mesafe ({sourceShort}):</span>
-                      <span className="info-val tabular-nums">
-                        {parsedLoc.distanceKm !== null ? `${parsedLoc.distanceKm} km açıkta` : 'Göl İçi'}
-                      </span>
-                    </div>
-                    <div className="info-item">
-                      <span className="info-label">Enlem (Latitude):</span>
-                      <span className="info-val tabular-nums">{detail.current.latitude.toFixed(5)}° N</span>
-                    </div>
-                    <div className="info-item">
-                      <span className="info-label">Boylam (Longitude):</span>
-                      <span className="info-val tabular-nums">{detail.current.longitude.toFixed(5)}° E</span>
-                    </div>
-                  </div>
-                ) : parsedLoc.isOffshore ? (
-                  <div className="info-grid">
-                    <div className="info-item">
-                      <span className="info-label">Deprem Ortamı:</span>
-                      <span className="info-val highlight-sea"><IconSea size={14} /> Açık Deniz</span>
-                    </div>
-                    <div className="info-item">
-                      <span className="info-label">Deniz / Havza:</span>
-                      <span className="info-val">{parsedLoc.region}</span>
-                    </div>
-                    <div className="info-item">
-                      <span className="info-label">En Yakın Türkiye Kıyısı / Şehri:</span>
-                      <span className="info-val">{parsedLoc.nearestSettlement || detail.current.district || '-'}</span>
-                    </div>
-                    <div className="info-item">
-                      <span className="info-label">Türkiye Kıyısına Mesafe ({sourceShort}):</span>
-                      <span className="info-val tabular-nums">
-                        {parsedLoc.distanceKm !== null ? `${parsedLoc.distanceKm} km açıkta` : 'Açık Deniz'}
-                      </span>
-                    </div>
-                    <div className="info-item">
-                      <span className="info-label">Enlem (Latitude):</span>
-                      <span className="info-val tabular-nums">{detail.current.latitude.toFixed(5)}° N</span>
-                    </div>
-                    <div className="info-item">
-                      <span className="info-label">Boylam (Longitude):</span>
-                      <span className="info-val tabular-nums">{detail.current.longitude.toFixed(5)}° E</span>
-                    </div>
-                  </div>
-                ) : parsedLoc.isCrossBorder ? (
-                  <div className="info-grid">
-                    <div className="info-item">
-                      <span className="info-label">Deprem Ortamı:</span>
-                      <span className="info-val highlight-border"><IconGlobe size={14} /> Sınır Ötesi Deprem</span>
-                    </div>
-                    <div className="info-item">
-                      <span className="info-label">Bölge / Ülke:</span>
-                      <span className="info-val">{parsedLoc.region}</span>
-                    </div>
-                    <div className="info-item">
-                      <span className="info-label">En Yakın Türkiye Sınırı:</span>
-                      <span className="info-val">{parsedLoc.nearestSettlement || '-'}</span>
-                    </div>
-                    <div className="info-item">
-                      <span className="info-label">Sınıra Mesafe:</span>
-                      <span className="info-val tabular-nums">
-                        {parsedLoc.distanceKm !== null ? `${parsedLoc.distanceKm} km` : '-'}
-                      </span>
-                    </div>
-                    <div className="info-item">
-                      <span className="info-label">Enlem (Latitude):</span>
-                      <span className="info-val tabular-nums">{detail.current.latitude.toFixed(5)}° N</span>
-                    </div>
-                    <div className="info-item">
-                      <span className="info-label">Boylam (Longitude):</span>
-                      <span className="info-val tabular-nums">{detail.current.longitude.toFixed(5)}° E</span>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="info-grid">
-                    <div className="info-item">
-                      <span className="info-label">Deprem Ortamı:</span>
-                      <span className="info-val"><IconLand size={14} /> Kara Depremi</span>
-                    </div>
-                    <div className="info-item">
-                      <span className="info-label">İl / Bölge:</span>
-                      <span className="info-val">{detail.current.province || '-'}</span>
-                    </div>
-                    <div className="info-item">
-                      <span className="info-label">İlçe:</span>
-                      <span className="info-val">{detail.current.district || '-'}</span>
-                    </div>
-                    <div className="info-item">
-                      <span className="info-label">Mahalle:</span>
-                      <span className="info-val">{detail.current.neighborhood || '-'}</span>
-                    </div>
-                    <div className="info-item">
-                      <span className="info-label">Enlem (Latitude):</span>
-                      <span className="info-val tabular-nums">{detail.current.latitude.toFixed(5)}° N</span>
-                    </div>
-                    <div className="info-item">
-                      <span className="info-label">Boylam (Longitude):</span>
-                      <span className="info-val tabular-nums">{detail.current.longitude.toFixed(5)}° E</span>
-                    </div>
-                  </div>
-                )}
-
-                {userDist && (
-                  <div className="modal-geo-context">
-                    <div className="modal-geo-context-row">
-                      <span className="info-label">Konumunuza Yaklaşık Mesafe:</span>
-                      <strong className="info-val tabular-nums">{userDist.label}</strong>
-                    </div>
-                    <span className="modal-geo-disclaimer">
-                      Tarayıcınızda yerel olarak hesaplandı; konum veriniz sunucuya iletilmedi.
-                    </span>
-                  </div>
-                )}
-
-                {nearestFault && (
-                  <div className="modal-geo-context modal-fault-context">
-                    <div className="modal-geo-context-row">
-                      <span className="info-label">En Yakın Haritalanmış Diri Fay (MTA):</span>
-                      <strong className="info-val tabular-nums">
-                        {nearestFault.distanceKm < 1
-                          ? '< 1 km'
-                          : `~${Math.round(nearestFault.distanceKm)} km`}{' '}
-                        — {nearestFault.name}
-                      </strong>
-                    </div>
-                    <span className="modal-geo-disclaimer">
-                      Yalnızca episantr ile MTA diri fay hattı arasındaki kuş uçuşu geometrik mesafedir; depremin kaynağı veya kırılma mekanizması anlamına gelmez.
-                    </span>
-                  </div>
-                )}
-              </div>
-
-              <div className="modal-info-section full-width">
-                <h3 className="section-title">Zaman Çizelgesi</h3>
+            <div className="modal-info-section full-width">
+              <h3 className="section-title">Konum ve Koordinat Bilgileri</h3>
+              {parsedLoc.isLake ? (
                 <div className="info-grid">
                   <div className="info-item">
-                    <span className="info-label">Deprem Oluş Zamanı (TSİ):</span>
-                    <span className="info-val tabular-nums">{formatTsiDateTime(detail.current.occurredAt, { month: 'long', withSeconds: true })}</span>
+                    <span className="info-label">Deprem Ortamı:</span>
+                    <span className="info-val highlight-lake"><IconLake size={14} /> Göl İçi Deprem</span>
                   </div>
                   <div className="info-item">
-                    <span className="info-label">Deprem Oluş Zamanı (UTC):</span>
-                    <span className="info-val tabular-nums">{formatUtcDateTime(detail.current.occurredAt, { withSeconds: true })}</span>
+                    <span className="info-label">Göl / Havza:</span>
+                    <span className="info-val">{parsedLoc.region}</span>
                   </div>
                   <div className="info-item">
-                    <span className="info-label">Uygulamanın Veriyi Alış Zamanı:</span>
-                    <span className="info-val tabular-nums">{formatTsiDateTime(detail.current.retrievedAt, { month: 'long', withSeconds: true })}</span>
+                    <span className="info-label">En Yakın Kıyı / Şehir:</span>
+                    <span className="info-val">{parsedLoc.nearestSettlement || activeItem.district || '-'}</span>
                   </div>
                   <div className="info-item">
-                    <span className="info-label">Kaynak Kayıt Kimliği:</span>
-                    <span className="info-val tabular-nums">{detail.current.id}</span>
+                    <span className="info-label">Kıyıya Mesafe ({sourceShort}):</span>
+                    <span className="info-val tabular-nums">
+                      {parsedLoc.distanceKm !== null ? `${parsedLoc.distanceKm} km açıkta` : 'Göl İçi'}
+                    </span>
+                  </div>
+                  <div className="info-item">
+                    <span className="info-label">Enlem (Latitude):</span>
+                    <span className="info-val tabular-nums">{activeItem.latitude.toFixed(5)}° N</span>
+                  </div>
+                  <div className="info-item">
+                    <span className="info-label">Boylam (Longitude):</span>
+                    <span className="info-val tabular-nums">{activeItem.longitude.toFixed(5)}° E</span>
                   </div>
                 </div>
-              </div>
-
-              {detail.history && detail.history.length > 1 && (
-                <div className="modal-info-section full-width">
-                  <h3 className="section-title">Revizyon Geçmişi ({detail.history.length} Sürüm)</h3>
-                  <p className="revision-hint">
-                    {sourceShort} tarafından sonradan yeniden hesaplanan ve güncellenen değerlerin şeffaf karşılaştırması:
-                  </p>
-                  <table className="revision-table">
-                    <thead>
-                      <tr>
-                        <th>Revizyon</th>
-                        <th>Büyüklük</th>
-                        <th>Derinlik</th>
-                        <th>Yer</th>
-                        <th>Gözlem Zamanı</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {detail.history.map((rev) => (
-                        <tr key={rev.revisionNumber} className={rev.revisionNumber === detail.current.revisionNumber ? 'row-current' : ''}>
-                          <td><strong>Rev. {rev.revisionNumber}</strong> {rev.revisionNumber === detail.current.revisionNumber ? '(Aktif)' : ''}</td>
-                          <td className="tabular-nums">{rev.magnitude?.value !== null && rev.magnitude?.value !== undefined ? `${rev.magnitude.value.toFixed(1)} ${rev.magnitude.type ?? ''}`.trim() : 'Raporlanmadı'}</td>
-                          <td className="tabular-nums">{formatDepth(rev.depthKm)}</td>
-                          <td>{rev.place || '-'}</td>
-                          <td className="tabular-nums">{formatTsiDateTime(rev.retrievedAt, { month: 'short', withSeconds: true })}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
+              ) : parsedLoc.isOffshore ? (
+                <div className="info-grid">
+                  <div className="info-item">
+                    <span className="info-label">Deprem Ortamı:</span>
+                    <span className="info-val highlight-sea"><IconSea size={14} /> Açık Deniz</span>
+                  </div>
+                  <div className="info-item">
+                    <span className="info-label">Deniz / Havza:</span>
+                    <span className="info-val">{parsedLoc.region}</span>
+                  </div>
+                  <div className="info-item">
+                    <span className="info-label">En Yakın Türkiye Kıyısı / Şehri:</span>
+                    <span className="info-val">{parsedLoc.nearestSettlement || activeItem.district || '-'}</span>
+                  </div>
+                  <div className="info-item">
+                    <span className="info-label">Türkiye Kıyısına Mesafe ({sourceShort}):</span>
+                    <span className="info-val tabular-nums">
+                      {parsedLoc.distanceKm !== null ? `${parsedLoc.distanceKm} km açıkta` : 'Açık Deniz'}
+                    </span>
+                  </div>
+                  <div className="info-item">
+                    <span className="info-label">Enlem (Latitude):</span>
+                    <span className="info-val tabular-nums">{activeItem.latitude.toFixed(5)}° N</span>
+                  </div>
+                  <div className="info-item">
+                    <span className="info-label">Boylam (Longitude):</span>
+                    <span className="info-val tabular-nums">{activeItem.longitude.toFixed(5)}° E</span>
+                  </div>
+                </div>
+              ) : parsedLoc.isCrossBorder ? (
+                <div className="info-grid">
+                  <div className="info-item">
+                    <span className="info-label">Deprem Ortamı:</span>
+                    <span className="info-val highlight-border"><IconGlobe size={14} /> Sınır Ötesi Deprem</span>
+                  </div>
+                  <div className="info-item">
+                    <span className="info-label">Bölge / Ülke:</span>
+                    <span className="info-val">{parsedLoc.region}</span>
+                  </div>
+                  <div className="info-item">
+                    <span className="info-label">En Yakın Türkiye Sınırı:</span>
+                    <span className="info-val">{parsedLoc.nearestSettlement || '-'}</span>
+                  </div>
+                  <div className="info-item">
+                    <span className="info-label">Sınıra Mesafe:</span>
+                    <span className="info-val tabular-nums">
+                      {parsedLoc.distanceKm !== null ? `${parsedLoc.distanceKm} km` : '-'}
+                    </span>
+                  </div>
+                  <div className="info-item">
+                    <span className="info-label">Enlem (Latitude):</span>
+                    <span className="info-val tabular-nums">{activeItem.latitude.toFixed(5)}° N</span>
+                  </div>
+                  <div className="info-item">
+                    <span className="info-label">Boylam (Longitude):</span>
+                    <span className="info-val tabular-nums">{activeItem.longitude.toFixed(5)}° E</span>
+                  </div>
+                </div>
+              ) : (
+                <div className="info-grid">
+                  <div className="info-item">
+                    <span className="info-label">Deprem Ortamı:</span>
+                    <span className="info-val"><IconLand size={14} /> Kara Depremi</span>
+                  </div>
+                  <div className="info-item">
+                    <span className="info-label">İl / Bölge:</span>
+                    <span className="info-val">{activeItem.province || '-'}</span>
+                  </div>
+                  <div className="info-item">
+                    <span className="info-label">İlçe:</span>
+                    <span className="info-val">{activeItem.district || '-'}</span>
+                  </div>
+                  <div className="info-item">
+                    <span className="info-label">Mahalle:</span>
+                    <span className="info-val">{activeItem.neighborhood || '-'}</span>
+                  </div>
+                  <div className="info-item">
+                    <span className="info-label">Enlem (Latitude):</span>
+                    <span className="info-val tabular-nums">{activeItem.latitude.toFixed(5)}° N</span>
+                  </div>
+                  <div className="info-item">
+                    <span className="info-label">Boylam (Longitude):</span>
+                    <span className="info-val tabular-nums">{activeItem.longitude.toFixed(5)}° E</span>
+                  </div>
                 </div>
               )}
 
-              {detail.matchedPartner && (
-                <div className="modal-info-section full-width matched-partner-box">
-                  <h3 className="section-title">✓ Doğrulanmış Kaynak Eşleşmesi (AFAD & Kandilli)</h3>
-                  <p className="revision-hint">
-                    Bu fiziksel sarsıntı hem AFAD hem Kandilli Rasathanesi tarafından bağımsız olarak kaydedilmiş ve sistem tarafından eşleştirilmiştir:
-                  </p>
-                  <table className="revision-table">
-                    <thead>
-                      <tr>
-                        <th>Parametre</th>
-                        <th>{detail.current.source === 'KOERI' ? 'Kandilli Raporu' : 'AFAD Raporu'}</th>
-                        <th>{detail.matchedPartner.source === 'KOERI' ? 'Kandilli Raporu' : 'AFAD Raporu'}</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      <tr>
-                        <td><strong>Büyüklük</strong></td>
-                        <td className="tabular-nums">{detail.current.magnitude?.value !== null && detail.current.magnitude?.value !== undefined ? `${detail.current.magnitude.value.toFixed(1)} ${detail.current.magnitude.type ?? ''}`.trim() : 'Raporlanmadı'}</td>
-                        <td className="tabular-nums">{detail.matchedPartner.magnitude?.value !== null && detail.matchedPartner.magnitude?.value !== undefined ? `${detail.matchedPartner.magnitude.value.toFixed(1)} ${detail.matchedPartner.magnitude.type ?? ''}`.trim() : 'Raporlanmadı'}</td>
-                      </tr>
-                      <tr>
-                        <td><strong>Derinlik</strong></td>
-                        <td className="tabular-nums">{formatDepth(detail.current.depthKm)}</td>
-                        <td className="tabular-nums">{formatDepth(detail.matchedPartner.depthKm)}</td>
-                      </tr>
-                      <tr>
-                        <td><strong>Konum</strong></td>
-                        <td>{detail.current.place || '-'}</td>
-                        <td>{detail.matchedPartner.place || '-'}</td>
-                      </tr>
-                      <tr>
-                        <td><strong>Koordinatlar</strong></td>
-                        <td className="tabular-nums">{detail.current.latitude.toFixed(4)}°N, {detail.current.longitude.toFixed(4)}°E</td>
-                        <td className="tabular-nums">{detail.matchedPartner.latitude.toFixed(4)}°N, {detail.matchedPartner.longitude.toFixed(4)}°E</td>
-                      </tr>
-                      <tr>
-                        <td><strong>Oluş Zamanı</strong></td>
-                        <td className="tabular-nums">{formatTsiDateTime(detail.current.occurredAt, { month: 'short', withSeconds: true })}</td>
-                        <td className="tabular-nums">{formatTsiDateTime(detail.matchedPartner.occurredAt, { month: 'short', withSeconds: true })}</td>
-                      </tr>
-                      {detail.matchReason && (
-                        <tr>
-                          <td><strong>Eşleşme Gerekçesi</strong></td>
-                          <td colSpan={2}><em>{detail.matchReason}</em></td>
-                        </tr>
-                      )}
-                    </tbody>
-                  </table>
+              {userDist && (
+                <div className="modal-geo-context">
+                  <div className="modal-geo-context-row">
+                    <span className="info-label">Konumunuza Yaklaşık Mesafe:</span>
+                    <strong className="info-val tabular-nums">{userDist.label}</strong>
+                  </div>
+                  <span className="modal-geo-disclaimer">
+                    Tarayıcınızda yerel olarak hesaplandı; konum veriniz sunucuya iletilmedi.
+                  </span>
                 </div>
               )}
 
-              {(detail.current.source === 'KOERI' || detail.matchedPartner?.source === 'KOERI') && (
-                <div className="modal-info-section full-width koeri-attribution-box">
-                  <h4 className="section-title" style={{ fontSize: '0.875rem', marginBottom: '6px' }}>Resmi Kaynak Atfı (KOERI)</h4>
-                  <p className="info-text-sm" style={{ margin: 0, color: 'var(--text-secondary, #94a3b8)', fontSize: '0.8125rem' }}>
-                    Kaynak: Boğaziçi Üniversitesi Kandilli Rasathanesi ve Deprem Araştırma Enstitüsü, Bölgesel Deprem-Tsunami İzleme ve Değerlendirme Merkezi (KOERI-BDTİM).
-                    Veriler kamuya açık bültenlerden derlenmiştir.{' '}
-                    <a href="http://www.koeri.boun.edu.tr/scripts/lst0.asp" target="_blank" rel="noopener noreferrer" className="external-link" style={{ display: 'inline-block', marginTop: '4px' }}>
-                      Kandilli Orijinal Son Depremler Listesi ↗
-                    </a>
-                  </p>
+              {nearestFault && (
+                <div className="modal-geo-context modal-fault-context">
+                  <div className="modal-geo-context-row">
+                    <span className="info-label">En Yakın Haritalanmış Diri Fay (MTA):</span>
+                    <strong className="info-val tabular-nums">
+                      {nearestFault.distanceKm < 1
+                        ? '< 1 km'
+                        : `~${Math.round(nearestFault.distanceKm)} km`}{' '}
+                      — {nearestFault.name}
+                    </strong>
+                  </div>
+                  <span className="modal-geo-disclaimer">
+                    Yalnızca episantr ile MTA diri fay hattı arasındaki kuş uçuşu geometrik mesafedir; depremin kaynağı veya kırılma mekanizması anlamına gelmez.
+                  </span>
                 </div>
               )}
             </div>
-          )}
+
+            <div className="modal-info-section full-width">
+              <h3 className="section-title">Zaman Çizelgesi</h3>
+              <div className="info-grid">
+                <div className="info-item">
+                  <span className="info-label">Deprem Oluş Zamanı (TSİ):</span>
+                  <span className="info-val tabular-nums">{formatTsiDateTime(activeItem.occurredAt, { month: 'long', withSeconds: true })}</span>
+                </div>
+                <div className="info-item">
+                  <span className="info-label">Deprem Oluş Zamanı (UTC):</span>
+                  <span className="info-val tabular-nums">{formatUtcDateTime(activeItem.occurredAt, { withSeconds: true })}</span>
+                </div>
+                <div className="info-item">
+                  <span className="info-label">Uygulamanın Veriyi Alış Zamanı:</span>
+                  <span className="info-val tabular-nums">{formatTsiDateTime(activeItem.retrievedAt, { month: 'long', withSeconds: true })}</span>
+                </div>
+                <div className="info-item">
+                  <span className="info-label">Kaynak Kayıt Kimliği:</span>
+                  <span className="info-val tabular-nums">{activeItem.id}</span>
+                </div>
+              </div>
+            </div>
+
+            {detail?.history && detail.history.length > 1 && (
+              <div className="modal-info-section full-width">
+                <h3 className="section-title">Revizyon Geçmişi ({detail.history.length} Sürüm)</h3>
+                <p className="revision-hint">
+                  {sourceShort} tarafından sonradan yeniden hesaplanan ve güncellenen değerlerin şeffaf karşılaştırması:
+                </p>
+                <table className="revision-table">
+                  <thead>
+                    <tr>
+                      <th>Revizyon</th>
+                      <th>Büyüklük</th>
+                      <th>Derinlik</th>
+                      <th>Yer</th>
+                      <th>Gözlem Zamanı</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {detail.history.map((rev) => (
+                      <tr key={rev.revisionNumber} className={rev.revisionNumber === activeItem.revisionNumber ? 'row-current' : ''}>
+                        <td><strong>Rev. {rev.revisionNumber}</strong> {rev.revisionNumber === activeItem.revisionNumber ? '(Aktif)' : ''}</td>
+                        <td className="tabular-nums">{rev.magnitude?.value !== null && rev.magnitude?.value !== undefined ? `${rev.magnitude.value.toFixed(1)} ${rev.magnitude.type ?? ''}`.trim() : 'Raporlanmadı'}</td>
+                        <td className="tabular-nums">{formatDepth(rev.depthKm)}</td>
+                        <td>{rev.place || '-'}</td>
+                        <td className="tabular-nums">{formatTsiDateTime(rev.retrievedAt, { month: 'short', withSeconds: true })}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            {detail?.matchedPartner && (
+              <div className="modal-info-section full-width matched-partner-box">
+                <h3 className="section-title">✓ Doğrulanmış Kaynak Eşleşmesi (AFAD &amp; Kandilli)</h3>
+                <p className="revision-hint">
+                  Bu fiziksel sarsıntı hem AFAD hem Kandilli Rasathanesi tarafından bağımsız olarak kaydedilmiş ve sistem tarafından eşleştirilmiştir:
+                </p>
+                <table className="revision-table">
+                  <thead>
+                    <tr>
+                      <th>Parametre</th>
+                      <th>{activeItem.source === 'KOERI' ? 'Kandilli Raporu' : 'AFAD Raporu'}</th>
+                      <th>{detail.matchedPartner.source === 'KOERI' ? 'Kandilli Raporu' : 'AFAD Raporu'}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td><strong>Büyüklük</strong></td>
+                      <td className="tabular-nums">{activeItem.magnitude?.value !== null && activeItem.magnitude?.value !== undefined ? `${activeItem.magnitude.value.toFixed(1)} ${activeItem.magnitude.type ?? ''}`.trim() : 'Raporlanmadı'}</td>
+                      <td className="tabular-nums">{detail.matchedPartner.magnitude?.value !== null && detail.matchedPartner.magnitude?.value !== undefined ? `${detail.matchedPartner.magnitude.value.toFixed(1)} ${detail.matchedPartner.magnitude.type ?? ''}`.trim() : 'Raporlanmadı'}</td>
+                    </tr>
+                    <tr>
+                      <td><strong>Derinlik</strong></td>
+                      <td className="tabular-nums">{formatDepth(activeItem.depthKm)}</td>
+                      <td className="tabular-nums">{formatDepth(detail.matchedPartner.depthKm)}</td>
+                    </tr>
+                    <tr>
+                      <td><strong>Konum</strong></td>
+                      <td>{activeItem.place || '-'}</td>
+                      <td>{detail.matchedPartner.place || '-'}</td>
+                    </tr>
+                    <tr>
+                      <td><strong>Koordinatlar</strong></td>
+                      <td className="tabular-nums">{activeItem.latitude.toFixed(4)}°N, {activeItem.longitude.toFixed(4)}°E</td>
+                      <td className="tabular-nums">{detail.matchedPartner.latitude.toFixed(4)}°N, {detail.matchedPartner.longitude.toFixed(4)}°E</td>
+                    </tr>
+                    <tr>
+                      <td><strong>Oluş Zamanı</strong></td>
+                      <td className="tabular-nums">{formatTsiDateTime(activeItem.occurredAt, { month: 'short', withSeconds: true })}</td>
+                      <td className="tabular-nums">{formatTsiDateTime(detail.matchedPartner.occurredAt, { month: 'short', withSeconds: true })}</td>
+                    </tr>
+                    {detail.matchReason && (
+                      <tr>
+                        <td><strong>Eşleşme Gerekçesi</strong></td>
+                        <td colSpan={2}><em>{detail.matchReason}</em></td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            {(activeItem.source === 'KOERI' || detail?.matchedPartner?.source === 'KOERI') && (
+              <div className="modal-info-section full-width koeri-attribution-box">
+                <h4 className="section-title" style={{ fontSize: '0.875rem', marginBottom: '6px' }}>Resmi Kaynak Atfı (KOERI)</h4>
+                <p className="info-text-sm" style={{ margin: 0, color: 'var(--text-secondary, #94a3b8)', fontSize: '0.8125rem' }}>
+                  Kaynak: Boğaziçi Üniversitesi Kandilli Rasathanesi ve Deprem Araştırma Enstitüsü, Bölgesel Deprem-Tsunami İzleme ve Değerlendirme Merkezi (KOERI-BDTİM).
+                  Veriler kamuya açık bültenlerden derlenmiştir.{' '}
+                  <a href="http://www.koeri.boun.edu.tr/scripts/lst0.asp" target="_blank" rel="noopener noreferrer" className="external-link" style={{ display: 'inline-block', marginTop: '4px' }}>
+                    Kandilli Orijinal Son Depremler Listesi ↗
+                  </a>
+                </p>
+              </div>
+            )}
+          </div>
         </div>
       </div>
     </div>

@@ -47,14 +47,21 @@ export const InfoModal: React.FC<InfoModalProps> = ({ isOpen, onClose }) => {
 
         const first = focusables[0];
         const last = focusables[focusables.length - 1];
+        const active = document.activeElement;
+
+        if (!modalRef.current.contains(active)) {
+          e.preventDefault();
+          first.focus();
+          return;
+        }
 
         if (e.shiftKey) {
-          if (document.activeElement === first) {
+          if (active === first) {
             e.preventDefault();
             last.focus();
           }
         } else {
-          if (document.activeElement === last) {
+          if (active === last) {
             e.preventDefault();
             first.focus();
           }

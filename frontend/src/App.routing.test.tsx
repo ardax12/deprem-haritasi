@@ -70,7 +70,7 @@ describe('App routing & deep-linking', () => {
       expect(api.fetchEarthquakes).toHaveBeenCalledWith(
         expect.objectContaining({ place: 'İstanbul' }),
         0,
-        expect.any(Object),
+        undefined,
         expect.any(AbortSignal)
       );
     });
@@ -84,7 +84,7 @@ describe('App routing & deep-linking', () => {
       expect(api.fetchEarthquakes).toHaveBeenLastCalledWith(
         expect.objectContaining({ place: '' }),
         0,
-        expect.any(Object),
+        undefined,
         expect.any(AbortSignal)
       );
     });
@@ -134,7 +134,7 @@ describe('App routing & deep-linking', () => {
           place: 'Kozan'
         }),
         0,
-        expect.any(Object),
+        undefined,
         expect.any(AbortSignal)
       );
     });

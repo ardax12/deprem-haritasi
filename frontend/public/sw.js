@@ -1,7 +1,7 @@
 // Service Worker for Türkiye Deprem İzleme Haritası
 // Scope: Static application shell precaching only. No tile caching. No API data hoarding.
 
-const CACHE_NAME = 'deprem-shell-v3';
+const CACHE_NAME = 'deprem-shell-v4';
 const MAX_ASSET_CACHE_ENTRIES = 30;
 
 const STATIC_PRECACHE = [
@@ -14,6 +14,16 @@ const STATIC_PRECACHE = [
   '/icons/icon-maskable.png',
   '/icons/apple-touch-icon.png'
 ];
+
+const STATIC_PRECACHE_SET = new Set(STATIC_PRECACHE);
+
+function isCacheFirstShellPath(pathname) {
+  return (
+    STATIC_PRECACHE_SET.has(pathname) ||
+    pathname.startsWith('/assets/') ||
+    pathname.startsWith('/icons/')
+  );
+}
 
 async function pruneAssetCache(cache) {
   const keys = await cache.keys();
@@ -68,26 +78,31 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // 2. API Calls (/api/...): Never cache data in Service Worker per project specification
-  // Let network fetch directly so genuine network/offline errors trigger application error states
-  if (url.pathname.startsWith('/api/')) {
+  // 2. API Calls (/api/...) and Archive endpoints (/archive/...):
+  // Never serve cache-first from Service Worker so API errors surface honestly
+  // and mutable archive manifests (/archive/manifest.json) always revalidate.
+  if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/archive/')) {
     return;
   }
 
-  // 3. Navigation requests: Network-First with validated HTML Cache Update, falling back to cached /index.html
+  // 3. Navigation requests: Network-First with validated root HTML Cache Update, falling back to cached /index.html
   if (request.mode === 'navigate') {
+    const isRootShellPath = url.pathname === '/' || url.pathname === '/index.html';
     event.respondWith(
       fetch(request)
         .then((response) => {
           const contentType = response.headers.get('content-type') || '';
           if (
+            isRootShellPath &&
             response &&
             response.status === 200 &&
             response.type === 'basic' &&
             contentType.includes('text/html')
           ) {
             const clone = response.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put('/index.html', clone));
+            event.waitUntil(
+              caches.open(CACHE_NAME).then((cache) => cache.put('/index.html', clone))
+            );
           }
           return response;
         })
@@ -99,7 +114,12 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // 4. Same-origin static shell assets: Cache-First with Network fallback & bounded /assets/ pruning
+  // 4. Restrict Cache-First strictly to the precached app shell and versioned static assets.
+  // Non-shell same-origin resources (e.g. sitemap.xml, robots.txt, archive files) bypass SW cache.
+  if (!isCacheFirstShellPath(url.pathname)) {
+    return;
+  }
+
   event.respondWith(
     caches.match(request).then(async (cachedResponse) => {
       if (cachedResponse) {
@@ -109,12 +129,14 @@ self.addEventListener('fetch', (event) => {
         const networkResponse = await fetch(request);
         if (networkResponse && networkResponse.status === 200 && networkResponse.type === 'basic') {
           const clone = networkResponse.clone();
-          caches.open(CACHE_NAME).then(async (cache) => {
-            await cache.put(request, clone);
-            if (url.pathname.startsWith('/assets/')) {
-              await pruneAssetCache(cache);
-            }
-          });
+          event.waitUntil(
+            caches.open(CACHE_NAME).then(async (cache) => {
+              await cache.put(request, clone);
+              if (url.pathname.startsWith('/assets/')) {
+                await pruneAssetCache(cache);
+              }
+            })
+          );
         }
         return networkResponse;
       } catch {

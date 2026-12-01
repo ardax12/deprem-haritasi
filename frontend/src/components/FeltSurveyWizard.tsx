@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import type { EarthquakeItem, FeltReportRequest, FeltReportSummary } from '../types/earthquake';
 import { submitFeltReport } from '../services/api';
-import { TURKISH_PROVINCES, type ProvinceData } from '../data/provinces';
+import { findProvinceByName, TURKISH_PROVINCES, type ProvinceData } from '../data/provinces';
 
 type FeltLevel = FeltReportRequest['feltLevel'];
 
@@ -35,7 +35,10 @@ interface FeltSurveyWizardProps {
 export const FeltSurveyWizard: React.FC<FeltSurveyWizardProps> = ({ item, onClose, onSuccess }) => {
   const [step, setStep] = useState<number>(1);
   const [feltLevel, setFeltLevel] = useState<FeltLevel>('MODERATE');
-  const [province, setProvince] = useState<string>(item.province || '');
+  const [province, setProvince] = useState<string>(() => {
+    if (!item.province) return '';
+    return findProvinceByName(item.province)?.name ?? '';
+  });
   const [district, setDistrict] = useState<string>(item.district || '');
   const [floor, setFloor] = useState<number>(1);
   const [motionType, setMotionType] = useState<string>('RAPID_SHAKING');
@@ -48,6 +51,8 @@ export const FeltSurveyWizard: React.FC<FeltSurveyWizardProps> = ({ item, onClos
 
   const modalRef = useRef<HTMLDivElement>(null);
   const closeBtnRef = useRef<HTMLButtonElement>(null);
+  const stepPanelRef = useRef<HTMLDivElement>(null);
+  const prevStepRef = useRef<number>(1);
   const previousFocusRef = useRef<HTMLElement | null>(null);
 
   // Focus trap, focus restoration, & capture-phase Escape handler (prevents closing parent modal)
@@ -96,6 +101,13 @@ export const FeltSurveyWizard: React.FC<FeltSurveyWizardProps> = ({ item, onClos
     };
   }, [onClose]);
 
+  useEffect(() => {
+    if (prevStepRef.current !== step) {
+      prevStepRef.current = step;
+      stepPanelRef.current?.focus();
+    }
+  }, [step]);
+
   const handleRadioKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>, idx: number) => {
     let nextIdx: number | null = null;
     if (e.key === 'ArrowDown' || e.key === 'ArrowRight') {
@@ -114,6 +126,10 @@ export const FeltSurveyWizard: React.FC<FeltSurveyWizardProps> = ({ item, onClos
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (step < 3) {
+      setStep((s) => Math.min(3, s + 1));
+      return;
+    }
     setLoading(true);
     setError(null);
 
@@ -182,7 +198,7 @@ export const FeltSurveyWizard: React.FC<FeltSurveyWizardProps> = ({ item, onClos
 
           <form onSubmit={handleSubmit} className="felt-wizard-form">
             {step === 1 && (
-              <div className="felt-step-panel">
+              <div ref={stepPanelRef} tabIndex={-1} className="felt-step-panel">
                 <p className="felt-step-desc">
                   Sarsıntıyı nasıl hissettiğinizi seçin. Verileriniz bilimsel EMS-98 şiddet indeksine dönüştürülür.
                 </p>
@@ -225,7 +241,7 @@ export const FeltSurveyWizard: React.FC<FeltSurveyWizardProps> = ({ item, onClos
             )}
 
             {step === 2 && (
-              <div className="felt-step-panel">
+              <div ref={stepPanelRef} tabIndex={-1} className="felt-step-panel">
                 <p className="felt-step-desc">
                   Sarsıntı anında nerede bulunduğunuzu belirtin. Bu bilgi sarsıntının mesafeye göre sönümlenmesini hesaplar.
                 </p>
@@ -298,7 +314,7 @@ export const FeltSurveyWizard: React.FC<FeltSurveyWizardProps> = ({ item, onClos
             )}
 
             {step === 3 && (
-              <div className="felt-step-panel">
+              <div ref={stepPanelRef} tabIndex={-1} className="felt-step-panel">
                 <p className="felt-step-desc">
                   Sarsıntı sırasındaki detaylı gözlemlerinizi tamamlayın.
                 </p>

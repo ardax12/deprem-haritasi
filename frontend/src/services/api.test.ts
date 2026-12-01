@@ -102,6 +102,51 @@ describe('api — fetchEarthquakes & submitFeltReport', () => {
     expect(parsed.searchParams.has('magnitudeType')).toBe(false);
     expect(parsed.searchParams.has('source')).toBe(false);
     expect(parsed.searchParams.has('place')).toBe(false);
+    expect(parsed.searchParams.has('window')).toBe(false);
+  });
+
+  it('uses canonical relative window parameter without start/end on page-0 polling when timeWindow is omitted', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      mockJsonResponse({
+        items: [],
+        page: { size: 200, totalElements: 0, totalPages: 0, currentPage: 0, nextCursor: null },
+        freshness: { source: 'ALL', lastSuccessfulFetchAt: '2026-04-12T12:00:00Z', status: 'current' }
+      })
+    );
+
+    const filters: FilterParams = {
+      timeRange: '7d',
+      minMagnitude: null,
+      place: '',
+      sortBy: 'occurredAt:desc'
+    };
+
+    await fetchEarthquakes(filters, 0);
+
+    const parsed = new URL(String(fetchSpy.mock.calls[0][0]), 'http://localhost');
+    expect(parsed.pathname).toBe('/api/v1/earthquakes');
+    expect(parsed.searchParams.get('window')).toBe('7d');
+    expect(parsed.searchParams.has('start')).toBe(false);
+    expect(parsed.searchParams.has('end')).toBe(false);
+    expect(parsed.searchParams.get('page')).toBe('0');
+  });
+
+  it('falls back to start/end without window when page > 0 and timeWindow is omitted', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      mockJsonResponse({
+        items: [],
+        page: { size: 200, totalElements: 0, totalPages: 0, currentPage: 1, nextCursor: null },
+        freshness: { source: 'ALL', lastSuccessfulFetchAt: '2026-04-12T12:00:00Z', status: 'current' }
+      })
+    );
+
+    await fetchEarthquakes({ timeRange: '3d', minMagnitude: null, place: '', sortBy: 'occurredAt:desc' }, 1);
+
+    const parsed = new URL(String(fetchSpy.mock.calls[0][0]), 'http://localhost');
+    expect(parsed.searchParams.has('window')).toBe(false);
+    expect(parsed.searchParams.has('start')).toBe(true);
+    expect(parsed.searchParams.has('end')).toBe(true);
+    expect(parsed.searchParams.get('page')).toBe('1');
   });
 
   it('surfaces ProblemDetail detail message when fetchEarthquakes fails', async () => {

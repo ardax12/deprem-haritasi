@@ -60,11 +60,23 @@ export function useSeo({ provinceName, activeItem }: UseSeoOptions) {
     const origin = window.location.origin;
     const matchedProvince = provinceName ? findProvinceByName(provinceName) : null;
     const provinceSlug = matchedProvince?.slug;
+    const eventPathMatch = window.location.pathname.match(/^\/deprem\/([^/]+)\/?$/i);
+    let routeEventId: string | null = null;
+    if (eventPathMatch) {
+      try {
+        routeEventId = decodeURIComponent(eventPathMatch[1]);
+      } catch {
+        routeEventId = eventPathMatch[1];
+      }
+    }
+    const canonicalEventId = routeEventId ? (activeItem?.id ?? routeEventId) : null;
 
-    // Modal query parameters should NEVER alter canonical tags
-    const canonicalUrl = provinceSlug
-      ? `${origin}/son-depremler/${provinceSlug}`
-      : `${origin}/`;
+    // Query parameters (?event=...) should never alter canonical tags, while /deprem/:id permalinks keep their own canonical URL.
+    const canonicalUrl = canonicalEventId
+      ? `${origin}/deprem/${encodeURIComponent(canonicalEventId)}`
+      : provinceSlug
+        ? `${origin}/son-depremler/${provinceSlug}`
+        : `${origin}/`;
 
     let pageTitle = 'Türkiye Deprem İzleme - Canlı AFAD & Kandilli Haritası ve Son Depremler';
     let metaDescription = 'AFAD ve Kandilli anlık açık verileriyle Türkiye ve komşu ülkelerdeki son depremleri canlı interaktif harita, derinlik, büyüklük ve revizyon geçmişiyle izleyin.';

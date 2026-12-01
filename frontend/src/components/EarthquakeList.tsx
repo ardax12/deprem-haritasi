@@ -33,6 +33,7 @@ interface EarthquakeListProps {
   summaryItems?: EarthquakeItem[];
   selectedItem: EarthquakeItem | null;
   onSelect: (item: EarthquakeItem) => void;
+  onKeyboardSelect?: (item: EarthquakeItem) => void;
   onOpenDetail: (item: EarthquakeItem) => void;
   loading: boolean;
   timeRange?: FilterParams['timeRange'];
@@ -99,7 +100,7 @@ const EarthquakeCardItem = React.memo<EarthquakeCardItemProps>(({
     } else if (e.key === 'ArrowUp') {
       e.preventDefault();
       onNavigateCard(index - 1);
-    } else if (e.key === 'Enter') {
+    } else if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar') {
       e.preventDefault();
       onOpenDetail(item);
     }
@@ -115,7 +116,7 @@ const EarthquakeCardItem = React.memo<EarthquakeCardItemProps>(({
         className="card-select-surface"
         data-card-index={index}
         aria-pressed={isSelected}
-        aria-label={`${loc.displayTitle}, Büyüklük ${magDisplay}${magType && magVal !== null && magVal !== undefined ? ` ${magType}` : ''}, Derinlik ${depthDisplay}. Haritada seçmek için tıklayın, detay için Enter tuşuna basın.`}
+        aria-label={`${loc.displayTitle}, Büyüklük ${magDisplay}${magType && magVal !== null && magVal !== undefined ? ` ${magType}` : ''}, Derinlik ${depthDisplay}. Haritada seçmek için tıklayın, detayları açmak için Enter veya Boşluk tuşuna basın.`}
         onClick={() => onSelect(item)}
         onKeyDown={handleCardKeyDown}
       >
@@ -201,6 +202,7 @@ export const EarthquakeList: React.FC<EarthquakeListProps> = ({
   summaryItems,
   selectedItem,
   onSelect,
+  onKeyboardSelect,
   onOpenDetail,
   loading,
   timeRange = '24h',
@@ -234,7 +236,7 @@ export const EarthquakeList: React.FC<EarthquakeListProps> = ({
       `button[data-card-index="${nextIndex}"]`
     );
     targetBtn?.focus();
-    onSelect(entries[nextIndex].primary);
+    (onKeyboardSelect ?? onSelect)(entries[nextIndex].primary);
   };
 
   if (loading && items.length === 0) {

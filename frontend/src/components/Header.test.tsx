@@ -117,6 +117,10 @@ describe('Header', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Kaynak Sağlık Durumu' });
     expect(dialog).toBeInTheDocument();
     const dialogScope = within(dialog);
+    const closeBtn = dialogScope.getByRole('button', { name: 'Kaynak durum penceresini kapat' });
+    await vi.waitFor(() => {
+      expect(document.activeElement).toBe(closeBtn);
+    });
     expect(await dialogScope.findByText('AFAD')).toBeInTheDocument();
     expect(dialogScope.getByText('Kandilli (KOERI)')).toBeInTheDocument();
     expect(dialogScope.getByText('Güncel')).toBeInTheDocument();
@@ -124,6 +128,14 @@ describe('Header', () => {
 
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(screen.queryByRole('dialog', { name: 'Kaynak Sağlık Durumu' })).not.toBeInTheDocument();
+    expect(document.activeElement).toBe(trigger);
+
+    // Reopen and verify close button click also restores focus to trigger
+    await user.click(trigger);
+    const reopenedDialog = await screen.findByRole('dialog', { name: 'Kaynak Sağlık Durumu' });
+    await user.click(within(reopenedDialog).getByRole('button', { name: 'Kaynak durum penceresini kapat' }));
+    expect(screen.queryByRole('dialog', { name: 'Kaynak Sağlık Durumu' })).not.toBeInTheDocument();
+    expect(document.activeElement).toBe(trigger);
   });
 
   it('collapses official AFAD & Kandilli disclaimer banner to a restorable header trigger', async () => {

@@ -473,7 +473,6 @@ body {
   padding: 4px 8px;
   font-size: 0.78125rem;
   color: var(--text-main);
-  outline: none;
   transition: border-color 0.15s var(--ease-out), background-color 0.15s var(--ease-out);
 }
 
@@ -482,6 +481,13 @@ body {
 }
 
 .filter-select:focus, .filter-input:focus {
+  border-color: #3b82f6;
+  background-color: var(--bg-color);
+}
+
+.filter-select:focus-visible, .filter-input:focus-visible {
+  outline: 2px solid #3b82f6;
+  outline-offset: 1px;
   border-color: #3b82f6;
   background-color: var(--bg-color);
 }
@@ -538,7 +544,7 @@ body {
 .search-input-wrapper .filter-input-search {
   width: 100%;
   padding-left: 26px;
-  padding-right: 28px;
+  padding-right: 30px;
 }
 
 .search-kbd {
@@ -557,7 +563,7 @@ body {
 
 .btn-clear-input {
   position: absolute;
-  right: 4px;
+  right: 3px;
   background: transparent;
   border: none;
   color: var(--text-muted);
@@ -567,8 +573,8 @@ body {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 22px;
-  min-height: 22px;
+  min-width: 24px;
+  min-height: 24px;
   transition: color 0.15s ease, background-color 0.15s ease;
 }
 
@@ -977,12 +983,20 @@ body {
   color: #94a3b8 !important;
   font-size: 1.25rem !important;
   padding: 4px 8px !important;
-  outline: none !important;
+  min-width: 28px;
+  min-height: 28px;
+  border-radius: 4px;
 }
 
 .maplibregl-popup-close-button:hover {
   color: #ffffff !important;
   background-color: transparent !important;
+}
+
+.maplibregl-popup-close-button:focus-visible {
+  outline: 2px solid #38bdf8 !important;
+  outline-offset: 2px !important;
+  color: #ffffff !important;
 }
 
 /* MAP POPUP CARD */
@@ -2002,8 +2016,8 @@ body {
 }
 
 .info-tab-btn:focus-visible {
-  outline: none;
-  box-shadow: inset 0 0 0 2px rgba(56, 189, 248, 0.4);
+  outline: 2px solid #38bdf8;
+  outline-offset: -2px;
 }
 
 .info-modal-body {
@@ -2153,7 +2167,7 @@ body {
 
 .info-rule-row:nth-child(1) .info-rule-bullet,
 .info-rule-row:nth-child(2) .info-rule-bullet {
-  color: #ef4444;
+  color: #f87171;
 }
 
 .info-rule-row:nth-child(3) .info-rule-bullet,
@@ -2437,7 +2451,7 @@ body {
 }
 
 .felt-btn-report-cta {
-  background: linear-gradient(135deg, #3b82f6 0%, #2563eb 100%);
+  background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%);
   color: #ffffff;
   border: none;
   font-size: 12px;
@@ -2446,12 +2460,12 @@ body {
   border-radius: 6px;
   cursor: pointer;
   transition: transform 0.15s ease, box-shadow 0.15s ease;
-  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.35);
+  box-shadow: 0 2px 8px rgba(29, 78, 216, 0.35);
 }
 
 .felt-btn-report-cta:hover {
   transform: translateY(-1px);
-  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.5);
+  box-shadow: 0 4px 12px rgba(29, 78, 216, 0.5);
 }
 
 .felt-reported-badge {
@@ -2517,7 +2531,12 @@ body {
   font-size: 11.5px;
   font-weight: 600;
   cursor: pointer;
-  padding: 2px 0;
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  padding: 4px 6px;
+  margin-left: -6px;
+  border-radius: 4px;
 }
 
 .felt-btn-toggle-provinces:hover {
@@ -2711,12 +2730,17 @@ body {
   padding: 8px 12px;
   border-radius: 6px;
   font-size: 13px;
-  outline: none;
   transition: border-color 0.15s ease;
 }
 
 .felt-select:focus, .felt-input:focus {
   border-color: #3b82f6;
+}
+
+.felt-select:focus-visible, .felt-input:focus-visible {
+  outline: 2px solid #38bdf8;
+  outline-offset: 1px;
+  border-color: #38bdf8;
 }
 
 .felt-hint {
@@ -3052,10 +3076,15 @@ body {
   font-family: inherit;
   font-size: 0.6875rem;
   font-weight: 600;
-  padding: 3px 7px;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 4px 8px;
   border-radius: 4px;
   cursor: pointer;
   line-height: 1.2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   transition: background-color 0.15s var(--ease-out), color 0.15s var(--ease-out);
 }
 
@@ -3112,8 +3141,11 @@ body {
 .activity-tier-pill {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 4px;
-  padding: 2px 6px;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 3px 7px;
   border-radius: 9999px;
   font-family: inherit;
   font-size: 0.6875rem;
@@ -3127,6 +3159,8 @@ body {
 
 .activity-tier-btn {
   cursor: pointer;
+  min-width: 24px;
+  min-height: 24px;
   transition: background-color 0.15s var(--ease-out), border-color 0.15s var(--ease-out), transform 0.1s ease, opacity 0.15s ease;
 }
 
@@ -3572,5 +3606,145 @@ body {
   .skeleton-line {
     animation: none !important;
     opacity: 0.65;
+  }
+}
+
+/* PHASE 3: ERROR BOUNDARY, MAP WEBGL FALLBACK & INLINE DETAIL ERROR/LOADER */
+.error-boundary-fallback {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  min-height: 240px;
+  padding: 24px;
+  background-color: var(--bg-color);
+  color: var(--text-main);
+}
+
+.error-boundary-fullpage {
+  min-height: 100dvh;
+}
+
+.error-boundary-card {
+  max-width: 440px;
+  width: 100%;
+  background-color: var(--surface-card);
+  border: 1px solid var(--border-card);
+  border-radius: var(--radius-md);
+  padding: 24px 20px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.error-boundary-icon {
+  color: #f87171;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.error-boundary-title {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--text-main);
+}
+
+.error-boundary-message {
+  margin: 0;
+  font-size: 0.84375rem;
+  line-height: 1.55;
+  color: var(--text-secondary);
+}
+
+.map-error-fallback {
+  position: absolute;
+  inset: 0;
+  z-index: 12;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background-color: rgba(9, 13, 22, 0.94);
+}
+
+.modal-loader-inline {
+  padding: 10px 14px;
+  margin-bottom: 12px;
+  flex-direction: row;
+  justify-content: flex-start;
+  gap: 10px;
+  background-color: var(--surface-card);
+  border: 1px solid var(--border-card);
+  border-radius: var(--radius-sm);
+}
+
+.modal-loader-inline .loader-spinner {
+  width: 18px;
+  height: 18px;
+  border-width: 2px;
+  margin: 0;
+  flex-shrink: 0;
+}
+
+.modal-loader-inline p {
+  margin: 0;
+  font-size: 0.8125rem;
+}
+
+.modal-error {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.modal-error-content {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 200px;
+}
+
+.modal-error-retry {
+  flex-shrink: 0;
+}
+
+.felt-step-panel:focus {
+  outline: none;
+}
+
+.felt-step-panel:focus-visible {
+  outline: 2px solid #38bdf8;
+  outline-offset: 4px;
+  border-radius: 6px;
+}
+
+/* WCAG 2.2 AA SC 2.5.8: Generous touch targets on coarse pointers / mobile viewports */
+@media (pointer: coarse), (max-width: 900px) {
+  .btn-clear-input {
+    min-width: 36px;
+    min-height: 36px;
+  }
+
+  .felt-btn-toggle-provinces {
+    min-height: 36px;
+    padding: 6px 8px;
+  }
+
+  .view-mode-btn {
+    min-width: 36px;
+    min-height: 36px;
+    padding: 6px 10px;
+  }
+
+  .activity-tier-btn {
+    min-width: 36px;
+    min-height: 36px;
+    padding: 6px 10px;
   }
 }

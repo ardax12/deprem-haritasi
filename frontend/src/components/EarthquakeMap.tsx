@@ -17,7 +17,7 @@ import {
   formatSourceLabel,
   formatTsiWithUtc
 } from '../utils/formatters';
-import { IconResetView } from './Icons';
+import { IconAlertTriangle, IconResetView } from './Icons';
 
 setWorkerUrl(maplibreWorkerUrl);
 const turkishDarkStyle = turkishDarkStyleJson as unknown as StyleSpecification;
@@ -55,13 +55,18 @@ interface EarthquakeMapProps {
   onOpenDetail: (item: EarthquakeItem) => void;
 }
 
-export const EarthquakeMap: React.FC<EarthquakeMapProps> = ({
+interface EarthquakeMapCanvasProps extends EarthquakeMapProps {
+  onRetryMap: () => void;
+}
+
+const EarthquakeMapCanvas: React.FC<EarthquakeMapCanvasProps> = ({
   items,
   selectedItem,
   activeProvince,
   isVisible,
   onSelect,
-  onOpenDetail
+  onOpenDetail,
+  onRetryMap
 }) => {
   const mapContainerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<Map | null>(null);
@@ -69,6 +74,7 @@ export const EarthquakeMap: React.FC<EarthquakeMapProps> = ({
   const popupRef = useRef<Popup | null>(null);
   const faultPopupRef = useRef<Popup | null>(null);
   const shareResetTimerRef = useRef<number | null>(null);
+  const [mapError, setMapError] = useState<string | null>(null);
 
   const [showFaults, setShowFaults] = useState<boolean>(() => {
     try {
@@ -131,7 +137,7 @@ export const EarthquakeMap: React.FC<EarthquakeMapProps> = ({
       ? 'Ters / Bindirme Fayı (Sıkışma Kuşağı)'
       : 'Aktif Fay';
 
-    const typeColor = props.type === 'STRIKE_SLIP' ? '#ef4444' : props.type === 'NORMAL' ? '#f59e0b' : '#38bdf8';
+    const typeColor = props.type === 'STRIKE_SLIP' ? '#f87171' : props.type === 'NORMAL' ? '#f59e0b' : '#38bdf8';
 
     const popupContent = document.createElement('div');
     popupContent.className = 'fault-popup-card';
@@ -640,28 +646,42 @@ export const EarthquakeMap: React.FC<EarthquakeMapProps> = ({
   useEffect(() => {
     if (!mapContainerRef.current) return;
 
-    const map = new Map({
-      container: mapContainerRef.current,
-      style: turkishDarkStyle,
-      center: DEFAULT_MAP_CENTER, // Turkey center
-      zoom: DEFAULT_MAP_ZOOM,
-      attributionControl: false,
-      maxBounds: [
-        [20.0, 32.0], // Southwest boundary
-        [50.0, 45.0]  // Northeast boundary
-      ]
-    });
+    let disposed = false;
+    const isCompactViewport = typeof window !== 'undefined' && window.innerWidth <= 900;
+    let map: Map;
+    try {
+      map = new Map({
+        container: mapContainerRef.current,
+        style: turkishDarkStyle,
+        center: DEFAULT_MAP_CENTER, // Turkey center
+        zoom: DEFAULT_MAP_ZOOM,
+        attributionControl: false,
+        maxBounds: [
+          [20.0, 32.0], // Southwest boundary
+          [50.0, 45.0]  // Northeast boundary
+        ]
+      });
+
+      map.addControl(new NavigationControl({ showCompass: true }), 'top-right');
+      map.addControl(new ScaleControl({ unit: 'metric' }), 'bottom-left');
+      map.addControl(new AttributionControl({
+        compact: isCompactViewport,
+        customAttribution: '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> | <a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a> | MTA Diri Faylar'
+      }), 'bottom-right');
+    } catch (err: unknown) {
+      console.error('[EarthquakeMap] Harita başlatılamadı:', err);
+      void Promise.resolve().then(() => {
+        if (!disposed) {
+          setMapError('Harita tarayıcınızda başlatılamadı (WebGL desteği kapalı veya kullanılamıyor olabilir). Deprem listesini ve detayları harita olmadan kullanmaya devam edebilirsiniz.');
+        }
+      });
+      return () => {
+        disposed = true;
+      };
+    }
 
     mapRef.current = map;
     styleReadyRef.current = false;
-
-    const isCompactViewport = typeof window !== 'undefined' && window.innerWidth <= 900;
-    map.addControl(new NavigationControl({ showCompass: true }), 'top-right');
-    map.addControl(new ScaleControl({ unit: 'metric' }), 'bottom-left');
-    map.addControl(new AttributionControl({
-      compact: isCompactViewport,
-      customAttribution: '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> | <a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a> | MTA Diri Faylar'
-    }), 'bottom-right');
 
     const collapseCompactAttribution = () => {
       if (!isCompactViewport || !mapContainerRef.current) return;
@@ -676,6 +696,7 @@ export const EarthquakeMap: React.FC<EarthquakeMapProps> = ({
     const handleLoaded = () => {
       if (mapRef.current !== map) return;
       styleReadyRef.current = true;
+      setMapError(null);
       collapseCompactAttribution();
       applyTurkishLabels(map);
       ensureEarthquakeLayers(map);
@@ -730,6 +751,7 @@ export const EarthquakeMap: React.FC<EarthquakeMapProps> = ({
     map.on('mouseleave', 'mta-faults-hitbox', clearPointer);
 
     return () => {
+      disposed = true;
       clearShareTimer();
       popupRef.current?.remove();
       popupRef.current = null;
@@ -834,51 +856,83 @@ export const EarthquakeMap: React.FC<EarthquakeMapProps> = ({
     <div className="map-wrapper" aria-label="Deprem Haritası">
       <div ref={mapContainerRef} className="map-container" />
 
-      <button
-        type="button"
-        className="btn-map-reset"
-        onClick={handleResetMapView}
-        title="Haritayı sıfırla"
-        aria-label="Harita görünümünü sıfırla"
-      >
-        <IconResetView size={15} />
-      </button>
-
-      {/* MTA Faults Toggle & Legend */}
-      <div className="map-fault-controls">
-        <button
-          type="button"
-          className={`btn-toggle-faults ${showFaults ? 'active' : ''}`}
-          onClick={toggleFaults}
-          title="MTA Diri Fay Hatları Katmanını Aç/Kapat"
-          aria-pressed={showFaults}
-        >
-          <svg className="fault-icon-svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
-          </svg>
-          <span>Diri Faylar</span>
-          <span className={`fault-status-tag ${showFaults ? 'on' : 'off'}`}>
-            {showFaults ? 'Açık' : 'Kapalı'}
-          </span>
-        </button>
-
-        {showFaults && (
-          <div className="faults-mini-legend">
-            <span className="legend-item"><span className="fault-legend-line line-red" /> Doğrultu Atımlı (KAF/DAF)</span>
-            <span className="legend-item"><span className="fault-legend-line line-amber" /> Normal / Graben</span>
-            <span className="legend-item"><span className="fault-legend-line line-blue" /> Bindirme / Ters</span>
+      {mapError && (
+        <div className="map-error-fallback" role="alert">
+          <div className="error-boundary-card">
+            <span className="error-boundary-icon" aria-hidden="true">
+              <IconAlertTriangle size={28} />
+            </span>
+            <h2 className="error-boundary-title">Harita başlatılamadı</h2>
+            <p className="error-boundary-message">{mapError}</p>
+            <button
+              type="button"
+              className="btn-error-retry"
+              onClick={onRetryMap}
+            >
+              Haritayı Yeniden Dene
+            </button>
           </div>
-        )}
-      </div>
+        </div>
+      )}
 
-      {/* Map Legend */}
-      <div className="map-legend">
-        <span className="legend-title">Büyüklük:</span>
-        <span className="legend-item"><span className="legend-dot dot-green" /> &lt; 3.0</span>
-        <span className="legend-item"><span className="legend-dot dot-yellow" /> 3.0–4.4</span>
-        <span className="legend-item"><span className="legend-dot dot-orange" /> 4.5–5.9</span>
-        <span className="legend-item"><span className="legend-dot dot-red" /> &ge; 6.0</span>
-      </div>
+      {!mapError && (
+        <>
+          <button
+            type="button"
+            className="btn-map-reset"
+            onClick={handleResetMapView}
+            title="Haritayı sıfırla"
+            aria-label="Harita görünümünü sıfırla"
+          >
+            <IconResetView size={15} />
+          </button>
+
+          {/* MTA Faults Toggle & Legend */}
+          <div className="map-fault-controls">
+            <button
+              type="button"
+              className={`btn-toggle-faults ${showFaults ? 'active' : ''}`}
+              onClick={toggleFaults}
+              title="MTA Diri Fay Hatları Katmanını Aç/Kapat"
+              aria-pressed={showFaults}
+            >
+              <svg className="fault-icon-svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
+              </svg>
+              <span>Diri Faylar</span>
+              <span className={`fault-status-tag ${showFaults ? 'on' : 'off'}`}>
+                {showFaults ? 'Açık' : 'Kapalı'}
+              </span>
+            </button>
+
+            {showFaults && (
+              <div className="faults-mini-legend">
+                <span className="legend-item"><span className="fault-legend-line line-red" /> Doğrultu Atımlı (KAF/DAF)</span>
+                <span className="legend-item"><span className="fault-legend-line line-amber" /> Normal / Graben</span>
+                <span className="legend-item"><span className="fault-legend-line line-blue" /> Bindirme / Ters</span>
+              </div>
+            )}
+          </div>
+
+          {/* Map Legend */}
+          <div className="map-legend">
+            <span className="legend-title">Büyüklük:</span>
+            <span className="legend-item"><span className="legend-dot dot-green" /> &lt; 3.0</span>
+            <span className="legend-item"><span className="legend-dot dot-yellow" /> 3.0–4.4</span>
+            <span className="legend-item"><span className="legend-dot dot-orange" /> 4.5–5.9</span>
+            <span className="legend-item"><span className="legend-dot dot-red" /> &ge; 6.0</span>
+          </div>
+        </>
+      )}
     </div>
   );
+};
+
+export const EarthquakeMap: React.FC<EarthquakeMapProps> = (props) => {
+  const [retryKey, setRetryKey] = useState<number>(0);
+  const handleRetryMap = useCallback(() => {
+    setRetryKey((prev) => prev + 1);
+  }, []);
+
+  return <EarthquakeMapCanvas key={retryKey} {...props} onRetryMap={handleRetryMap} />;
 };

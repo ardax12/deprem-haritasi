@@ -127,6 +127,41 @@ describe('EarthquakeList', () => {
     expect(document.activeElement).toBe(firstCardBtn);
     expect(onSelect).toHaveBeenCalledWith(items[0]);
   });
+
+  it('uses onKeyboardSelect during arrow roving and unifies Space with Enter for opening details', () => {
+    const items = [
+      makeItem({ id: 'eq-1', place: 'Silivri (İstanbul)' }),
+      makeItem({ id: 'eq-2', place: 'Doğanşehir (Malatya)', province: 'Malatya', district: 'Doğanşehir' })
+    ];
+    const onSelect = vi.fn();
+    const onKeyboardSelect = vi.fn();
+    const onOpenDetail = vi.fn();
+
+    const { container } = render(
+      <EarthquakeList
+        items={items}
+        selectedItem={items[0]}
+        onSelect={onSelect}
+        onKeyboardSelect={onKeyboardSelect}
+        onOpenDetail={onOpenDetail}
+        loading={false}
+      />
+    );
+
+    const firstCardBtn = container.querySelector<HTMLButtonElement>('button[data-card-index="0"]');
+    const secondCardBtn = container.querySelector<HTMLButtonElement>('button[data-card-index="1"]');
+    expect(firstCardBtn).not.toBeNull();
+    expect(secondCardBtn).not.toBeNull();
+
+    firstCardBtn?.focus();
+    fireEvent.keyDown(firstCardBtn as HTMLButtonElement, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(secondCardBtn);
+    expect(onKeyboardSelect).toHaveBeenCalledWith(items[1]);
+    expect(onSelect).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(secondCardBtn as HTMLButtonElement, { key: ' ' });
+    expect(onOpenDetail).toHaveBeenCalledWith(items[1]);
+  });
 });
 
 describe('InfoModal', () => {

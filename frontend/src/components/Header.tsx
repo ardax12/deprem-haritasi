@@ -106,6 +106,7 @@ export const Header: React.FC<HeaderProps> = ({
 
   const popoverWrapperRef = useRef<HTMLDivElement>(null);
   const popoverTriggerRef = useRef<HTMLButtonElement>(null);
+  const popoverCloseBtnRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     if (nowMs !== undefined) return;
@@ -139,6 +140,13 @@ export const Header: React.FC<HeaderProps> = ({
     };
   }, [popoverOpen]);
 
+  const handleClosePopover = (restoreFocus: boolean) => {
+    setPopoverOpen(false);
+    if (restoreFocus) {
+      popoverTriggerRef.current?.focus();
+    }
+  };
+
   const handleTogglePopover = () => {
     const next = !popoverOpen;
     setPopoverOpen(next);
@@ -150,6 +158,10 @@ export const Header: React.FC<HeaderProps> = ({
 
   useEffect(() => {
     if (!popoverOpen) return;
+
+    const focusFrame = window.requestAnimationFrame(() => {
+      popoverCloseBtnRef.current?.focus();
+    });
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -168,6 +180,7 @@ export const Header: React.FC<HeaderProps> = ({
     window.addEventListener('keydown', handleKeyDown);
     document.addEventListener('mousedown', handlePointerDown);
     return () => {
+      window.cancelAnimationFrame(focusFrame);
       window.removeEventListener('keydown', handleKeyDown);
       document.removeEventListener('mousedown', handlePointerDown);
     };
@@ -314,9 +327,10 @@ export const Header: React.FC<HeaderProps> = ({
                 <div className="source-popover-header">
                   <strong>Kaynak Sağlık Durumu</strong>
                   <button
+                    ref={popoverCloseBtnRef}
                     type="button"
                     className="btn-popover-close"
-                    onClick={() => setPopoverOpen(false)}
+                    onClick={() => handleClosePopover(true)}
                     aria-label="Kaynak durum penceresini kapat"
                   >
                     <IconX size={14} />

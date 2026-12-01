@@ -183,4 +183,30 @@ describe('FeltSurveyWizard', () => {
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent('Bu deprem için zaten bildirimde bulundunuz.');
   });
+
+  it('normalizes KOERI uppercase ASCII province names and advances instead of submitting on Step 2 Enter', async () => {
+    const koeriItem: EarthquakeItem = {
+      ...SAMPLE_ITEM,
+      id: 'koeri:77889',
+      source: 'KOERI',
+      province: 'KAHRAMANMARAS',
+      district: 'PAZARCIK'
+    };
+
+    const user = userEvent.setup();
+    render(<FeltSurveyWizard item={koeriItem} onClose={vi.fn()} onSuccess={vi.fn()} />);
+
+    await user.click(screen.getByRole('button', { name: /Devam Et/i }));
+    expect(screen.getByText('Adım 2 / 3')).toBeInTheDocument();
+    expect(document.activeElement).toHaveClass('felt-step-panel');
+    expect(screen.getByLabelText('Bulunduğunuz İl:')).toHaveValue('Kahramanmaraş');
+
+    const districtInput = screen.getByLabelText('İlçe / Semt (İsteğe bağlı):');
+    await user.click(districtInput);
+    await user.keyboard('{Enter}');
+
+    expect(api.submitFeltReport).not.toHaveBeenCalled();
+    expect(screen.getByText('Adım 3 / 3')).toBeInTheDocument();
+    expect(document.activeElement).toHaveClass('felt-step-panel');
+  });
 });
