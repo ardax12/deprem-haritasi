@@ -36,7 +36,7 @@ const FAQ_PAGE_SCHEMA = {
       name: 'Deprem haritası verileri ne sıklıkla güncellenir?',
       acceptedAnswer: {
         '@type': 'Answer',
-        text: 'Uygulama arka planda 5 dakikada bir otomatik olarak güncellenir. Ayrıca kullanıcılar arayüzdeki \'Yenile\' butonunu kullanarak istedikleri an en güncel sarsıntıları sorgulayabilir.'
+        text: 'Arka planda AFAD verileri 2 dakikada bir, Kandilli Rasathanesi verileri ise 3 dakikada bir otomatik olarak güncellenir. Ayrıca kullanıcılar arayüzdeki \'Yenile\' butonunu kullanarak istedikleri an en güncel sarsıntıları sorgulayabilir.'
       }
     },
     {
@@ -53,6 +53,27 @@ const FAQ_PAGE_SCHEMA = {
 interface UseSeoOptions {
   provinceName?: string | null;
   activeItem?: EarthquakeItem | null;
+}
+
+function upsertMetaTag(attr: 'name' | 'property', key: string, content: string) {
+  let tag = document.querySelector(`meta[${attr}="${key}"]`);
+  if (!tag) {
+    tag = document.createElement('meta');
+    tag.setAttribute(attr, key);
+    document.head.appendChild(tag);
+  }
+  tag.setAttribute('content', content);
+}
+
+function upsertAlternateLink(hreflang: string, href: string) {
+  let link = document.querySelector(`link[rel="alternate"][hreflang="${hreflang}"]`);
+  if (!link) {
+    link = document.createElement('link');
+    link.setAttribute('rel', 'alternate');
+    link.setAttribute('hreflang', hreflang);
+    document.head.appendChild(link);
+  }
+  link.setAttribute('href', href);
 }
 
 export function useSeo({ provinceName, activeItem }: UseSeoOptions) {
@@ -96,15 +117,9 @@ export function useSeo({ provinceName, activeItem }: UseSeoOptions) {
     document.title = pageTitle;
 
     // Update Meta Description
-    let descTag = document.querySelector('meta[name="description"]');
-    if (!descTag) {
-      descTag = document.createElement('meta');
-      descTag.setAttribute('name', 'description');
-      document.head.appendChild(descTag);
-    }
-    descTag.setAttribute('content', metaDescription);
+    upsertMetaTag('name', 'description', metaDescription);
 
-    // Update Canonical URL
+    // Update Canonical & hreflang URLs
     let canonTag = document.querySelector('link[rel="canonical"]');
     if (!canonTag) {
       canonTag = document.createElement('link');
@@ -112,24 +127,60 @@ export function useSeo({ provinceName, activeItem }: UseSeoOptions) {
       document.head.appendChild(canonTag);
     }
     canonTag.setAttribute('href', canonicalUrl);
+    upsertAlternateLink('tr', canonicalUrl);
+    upsertAlternateLink('x-default', canonicalUrl);
 
-    // Update Open Graph tags
-    const setOgTag = (property: string, content: string) => {
-      let og = document.querySelector(`meta[property="${property}"]`);
-      if (!og) {
-        og = document.createElement('meta');
-        og.setAttribute('property', property);
-        document.head.appendChild(og);
+    // Update Open Graph & Twitter tags
+    upsertMetaTag('property', 'og:type', canonicalEventId ? 'article' : 'website');
+    upsertMetaTag('property', 'og:title', pageTitle);
+    upsertMetaTag('property', 'og:description', metaDescription);
+    upsertMetaTag('property', 'og:url', canonicalUrl);
+
+    upsertMetaTag('name', 'twitter:title', pageTitle);
+    upsertMetaTag('name', 'twitter:description', metaDescription);
+    upsertMetaTag('name', 'twitter:url', canonicalUrl);
+
+    const activeItemProvince = activeItem?.province ? findProvinceByName(activeItem.province) : null;
+    const breadcrumbProvince = matchedProvince ?? activeItemProvince;
+
+    const breadcrumbs: Record<string, unknown>[] = [
+      {
+        '@type': 'ListItem',
+        position: 1,
+        name: 'Ana Sayfa',
+        item: `${origin}/`
       }
-      og.setAttribute('content', content);
-    };
+    ];
+    if (breadcrumbProvince) {
+      breadcrumbs.push({
+        '@type': 'ListItem',
+        position: breadcrumbs.length + 1,
+        name: `${breadcrumbProvince.name} Son Depremler`,
+        item: `${origin}/son-depremler/${breadcrumbProvince.slug}`
+      });
+    }
+    if (activeItem && canonicalEventId) {
+      const loc = parseItemLocation(activeItem);
+      breadcrumbs.push({
+        '@type': 'ListItem',
+        position: breadcrumbs.length + 1,
+        name: `${loc.displayTitle} Depremi`,
+        item: canonicalUrl
+      });
+    }
 
-    setOgTag('og:title', pageTitle);
-    setOgTag('og:description', metaDescription);
-    setOgTag('og:url', canonicalUrl);
-
-    // Build Schema.org JSON-LD graph (GEO / WebApplication & BreadcrumbList standard)
+    // Build Schema.org JSON-LD graph
     const jsonLdGraph: Record<string, unknown>[] = [
+      {
+        '@type': 'Organization',
+        '@id': `${origin}/#organization`,
+        name: 'Türkiye Deprem Haritası',
+        url: `${origin}/`,
+        logo: {
+          '@type': 'ImageObject',
+          url: `${origin}/icons/icon-512.png`
+        }
+      },
       {
         '@type': 'WebApplication',
         '@id': `${origin}/#webapp`,
@@ -139,7 +190,7 @@ export function useSeo({ provinceName, activeItem }: UseSeoOptions) {
         url: `${origin}/`,
         applicationCategory: 'UtilitiesApplication',
         operatingSystem: 'All',
-        inLanguage: 'tr',
+        inLanguage: 'tr-TR',
         offers: {
           '@type': 'Offer',
           price: '0',
@@ -157,26 +208,15 @@ export function useSeo({ provinceName, activeItem }: UseSeoOptions) {
           'Türkiye Canlı Deprem İzleme',
           'AFAD ve Kandilli Deprem Haritası'
         ],
-        inLanguage: 'tr'
+        inLanguage: 'tr-TR',
+        publisher: {
+          '@id': `${origin}/#organization`
+        }
       },
       {
         '@type': 'BreadcrumbList',
-        itemListElement: [
-          {
-            '@type': 'ListItem',
-            position: 1,
-            name: 'Ana Sayfa',
-            item: `${origin}/`
-          },
-          ...(provinceName && provinceSlug ? [{
-            '@type': 'ListItem',
-            position: 2,
-            name: `${provinceName} Son Depremler`,
-            item: `${origin}/son-depremler/${provinceSlug}`
-          }] : [])
-        ]
-      },
-      { ...FAQ_PAGE_SCHEMA, '@id': `${origin}/#faq` }
+        itemListElement: breadcrumbs
+      }
     ];
 
     if (activeItem) {
@@ -184,12 +224,16 @@ export function useSeo({ provinceName, activeItem }: UseSeoOptions) {
       const srcName = activeItem.source === 'KOERI' ? 'Kandilli Rasathanesi' : 'AFAD';
       const magWithScale = formatMagnitudeWithScale(activeItem.magnitude);
       const depthText = formatDepth(activeItem.depthKm);
+      const eventUrl = `${origin}/deprem/${encodeURIComponent(activeItem.id)}`;
       jsonLdGraph.push({
-        '@type': 'Event',
-        '@id': `${origin}/deprem/${encodeURIComponent(activeItem.id)}`,
+        '@type': 'WebPage',
+        '@id': `${eventUrl}#webpage`,
+        url: eventUrl,
         name: `${loc.displayTitle} Depremi`,
-        startDate: activeItem.occurredAt,
-        location: {
+        datePublished: activeItem.occurredAt,
+        dateModified: activeItem.retrievedAt,
+        inLanguage: 'tr-TR',
+        about: {
           '@type': 'Place',
           name: loc.displayTitle,
           geo: {
@@ -200,6 +244,46 @@ export function useSeo({ provinceName, activeItem }: UseSeoOptions) {
         },
         description: `${loc.displayTitle} bölgesinde ${magWithScale} büyüklüğünde, ${depthText} odak derinliğinde ${srcName} tarafından kaydedilen deprem.`
       });
+    } else if (matchedProvince) {
+      jsonLdGraph.push({
+        '@type': 'CollectionPage',
+        '@id': `${canonicalUrl}#webpage`,
+        url: canonicalUrl,
+        name: pageTitle,
+        description: metaDescription,
+        inLanguage: 'tr-TR',
+        isPartOf: { '@id': `${origin}/#website` },
+        about: {
+          '@type': 'AdministrativeArea',
+          name: matchedProvince.name,
+          containedInPlace: {
+            '@type': 'Country',
+            name: 'Türkiye'
+          }
+        }
+      });
+    } else {
+      jsonLdGraph.push(
+        {
+          '@type': 'Dataset',
+          '@id': `${origin}/#dataset`,
+          name: 'Türkiye Güncel Deprem Kataloğu (AFAD & Kandilli Rasathanesi)',
+          description: 'AFAD Deprem Dairesi ve Boğaziçi Üniversitesi Kandilli Rasathanesi açık bültenlerinden derlenen Türkiye ve çevresi güncel deprem kayıtları, büyüklük ölçekleri, odak derinlikleri ve revizyon geçmişi.',
+          url: `${origin}/`,
+          inLanguage: 'tr-TR',
+          isAccessibleForFree: true,
+          creator: { '@id': `${origin}/#organization` },
+          spatialCoverage: { '@type': 'Place', name: 'Türkiye' },
+          distribution: [
+            {
+              '@type': 'DataDownload',
+              encodingFormat: 'application/json',
+              contentUrl: `${origin}/archive/manifest.json`
+            }
+          ]
+        },
+        { ...FAQ_PAGE_SCHEMA, '@id': `${origin}/#faq` }
+      );
     }
 
     // Insert or update script tag

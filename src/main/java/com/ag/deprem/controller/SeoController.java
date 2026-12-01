@@ -1,8 +1,13 @@
 package com.ag.deprem.controller;
 
+import com.ag.deprem.model.entity.SourceReport;
+import com.ag.deprem.model.entity.SourceReportRevision;
+import com.ag.deprem.repository.SourceReportRevisionRepository;
 import com.ag.deprem.service.IndexNowService;
+import com.ag.deprem.service.SiteOriginResolver;
+import com.ag.deprem.service.TurkishProvinceCatalog;
 import jakarta.servlet.http.HttpServletRequest;
-import org.springframework.beans.factory.annotation.Value;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -11,93 +16,116 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.time.Instant;
+import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoUnit;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
 
 @RestController
 public class SeoController {
 
-    private final IndexNowService indexNowService;
-    private final String baseUrl;
-    private final java.util.Set<String> allowedHosts;
-    private final String fallbackOrigin;
+    public static final List<String> TURKISH_PROVINCE_SLUGS = TurkishProvinceCatalog.allSlugs();
 
-    public static final List<String> TURKISH_PROVINCE_SLUGS = List.of(
-            "adana", "adiyaman", "afyonkarahisar", "agri", "amasya", "ankara", "antalya", "artvin", "aydin", "balikesir",
-            "bilecik", "bingol", "bitlis", "bolu", "burdur", "bursa", "canakkale", "cankiri", "corum", "denizli",
-            "diyarbakir", "edirne", "elazig", "erzincan", "erzurum", "eskisehir", "gaziantep", "giresun", "gumushane", "hakkari",
-            "hatay", "isparta", "mersin", "istanbul", "izmir", "kars", "kastamonu", "kayseri", "kirklareli", "kirsehir",
-            "kocaeli", "konya", "kutahya", "malatya", "manisa", "kahramanmaras", "mardin", "mugla", "mus", "nevsehir",
-            "nigde", "ordu", "rize", "sakarya", "samsun", "siirt", "sinop", "sivas", "tekirdag", "tokat",
-            "trabzon", "tunceli", "sanliurfa", "usak", "van", "yozgat", "zonguldak", "aksaray", "bayburt", "karaman",
-            "kirikkale", "batman", "sirnak", "bartin", "ardahan", "igdir", "yalova", "karabuk", "kilis", "osmaniye", "duzce"
-    );
+    private static final double SITEMAP_EVENT_MIN_MAGNITUDE = 3.0;
+    private static final int SITEMAP_EVENT_WINDOW_DAYS = 30;
+    private static final int SITEMAP_EVENT_MAX_COUNT = 500;
+    private static final int SITEMAP_PROVINCE_SCAN_LIMIT = 2000;
+
+    private final IndexNowService indexNowService;
+    private final SiteOriginResolver originResolver;
+    private final SourceReportRevisionRepository revisionRepository;
 
     public SeoController(
             IndexNowService indexNowService,
-            @Value("${app.site.base-url:}") String baseUrl,
-            @Value("${app.site.allowed-hosts:depremharitasi.net,www.depremharitasi.net,localhost,127.0.0.1}") List<String> allowedHosts) {
+            SiteOriginResolver originResolver,
+            SourceReportRevisionRepository revisionRepository) {
         this.indexNowService = indexNowService;
-        this.baseUrl = baseUrl != null ? baseUrl.trim() : "";
-        java.util.LinkedHashSet<String> normalized = new java.util.LinkedHashSet<>();
-        if (allowedHosts != null) {
-            for (String h : allowedHosts) {
-                if (h != null && !h.isBlank()) {
-                    String candidate = h.trim().toLowerCase(java.util.Locale.ROOT);
-                    if (candidate.matches("^[a-z0-9.-]+$")) {
-                        normalized.add(candidate);
-                    }
-                }
-            }
-        }
-        this.allowedHosts = java.util.Collections.unmodifiableSet(normalized);
-        this.fallbackOrigin = normalized.stream()
-                .filter(h -> !"localhost".equals(h) && !"127.0.0.1".equals(h))
-                .findFirst()
-                .map(h -> "https://" + h)
-                .orElse("https://depremharitasi.net");
+        this.originResolver = originResolver;
+        this.revisionRepository = revisionRepository;
     }
 
     @GetMapping(value = "/sitemap.xml", produces = MediaType.APPLICATION_XML_VALUE)
     public ResponseEntity<String> getSitemap(HttpServletRequest request) {
-        String cleanBase = resolveBaseUrl(request);
+        String cleanBase = originResolver.resolveBaseUrl(request);
+        Instant now = Instant.now();
+        Instant since = now.minus(SITEMAP_EVENT_WINDOW_DAYS, ChronoUnit.DAYS);
 
-        StringBuilder xml = new StringBuilder();
+        Optional<Instant> latestGlobal = revisionRepository.findLatestOccurredAt();
+
+        // Compute latest earthquake timestamp per province in a single lightweight projection query
+        Map<String, Instant> latestByProvinceSlug = new HashMap<>();
+        List<Object[]> recentLocations = revisionRepository.findRecentCurrentOccurredAtAndLocation(
+                since, PageRequest.of(0, SITEMAP_PROVINCE_SCAN_LIMIT)
+        );
+        for (Object[] row : recentLocations) {
+            Instant occurredAt = (Instant) row[0];
+            if (occurredAt == null) {
+                continue;
+            }
+            String province = (String) row[1];
+            String locationText = (String) row[2];
+            TurkishProvinceCatalog.findByLocation(province, locationText)
+                    .ifPresent(info -> latestByProvinceSlug.putIfAbsent(info.slug(), occurredAt));
+        }
+
+        List<SourceReportRevision> significantEvents = revisionRepository.findRecentSignificantForSitemap(
+                since, SITEMAP_EVENT_MIN_MAGNITUDE, PageRequest.of(0, SITEMAP_EVENT_MAX_COUNT)
+        );
+
+        StringBuilder xml = new StringBuilder(16_384);
         xml.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
         xml.append("<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n");
 
         // Main entrypoint
-        xml.append("  <url>\n");
-        xml.append("    <loc>").append(cleanBase).append("/</loc>\n");
-        xml.append("    <changefreq>always</changefreq>\n");
-        xml.append("    <priority>1.0</priority>\n");
-        xml.append("  </url>\n");
+        appendSitemapUrl(xml, cleanBase + "/", latestGlobal.orElse(null), "always", "1.0");
 
-        // 81 Provinces programmatically generated
+        // 81 Turkish Provinces
         for (String slug : TURKISH_PROVINCE_SLUGS) {
-            xml.append("  <url>\n");
-            xml.append("    <loc>").append(cleanBase).append("/son-depremler/").append(slug).append("</loc>\n");
-            xml.append("    <changefreq>hourly</changefreq>\n");
-            xml.append("    <priority>0.8</priority>\n");
-            xml.append("  </url>\n");
+            appendSitemapUrl(
+                    xml,
+                    cleanBase + "/son-depremler/" + slug,
+                    latestByProvinceSlug.get(slug),
+                    "hourly",
+                    "0.8"
+            );
+        }
+
+        // Recent significant earthquake detail pages (M >= 3.0, last 30 days)
+        for (SourceReportRevision rev : significantEvents) {
+            SourceReport report = rev.getSourceReport();
+            if (report == null || report.getSource() == null || report.getSourceEventId() == null) {
+                continue;
+            }
+            String eventId = report.getSource().toLowerCase(Locale.ROOT) + ":" + report.getSourceEventId();
+            String eventUrl = cleanBase + "/deprem/" + TurkishProvinceCatalog.encodeEventPathSegment(eventId);
+            Instant lastMod = report.getSourceUpdatedAt() != null
+                    ? report.getSourceUpdatedAt()
+                    : (rev.getObservedAt() != null ? rev.getObservedAt() : rev.getOccurredAt());
+            appendSitemapUrl(xml, eventUrl, lastMod, null, "0.6");
         }
 
         xml.append("</urlset>\n");
 
         HttpHeaders headers = new HttpHeaders();
         headers.set(HttpHeaders.CONTENT_TYPE, "application/xml; charset=UTF-8");
-        headers.set(HttpHeaders.CACHE_CONTROL, "public, max-age=3600");
+        headers.set(HttpHeaders.CACHE_CONTROL, "public, max-age=900, stale-while-revalidate=3600");
 
         return new ResponseEntity<>(xml.toString(), headers, HttpStatus.OK);
     }
 
     @GetMapping(value = "/robots.txt", produces = MediaType.TEXT_PLAIN_VALUE)
     public ResponseEntity<String> getRobotsTxt(HttpServletRequest request) {
-        String cleanBase = resolveBaseUrl(request);
+        String cleanBase = originResolver.resolveBaseUrl(request);
 
         StringBuilder robots = new StringBuilder();
         robots.append("User-agent: *\n");
         robots.append("Allow: /\n");
-        robots.append("Disallow: /api/\n\n");
+        robots.append("Disallow: /api/\n");
+        robots.append("Disallow: /actuator/\n\n");
 
         // Explicit allow rules for Generative AI search crawlers (GEO)
         robots.append("# Generative Engine Optimization (GEO) Bot Access\n");
@@ -142,27 +170,29 @@ public class SeoController {
 
     @GetMapping(value = "/llms.txt", produces = MediaType.TEXT_PLAIN_VALUE)
     public ResponseEntity<String> getLlmsTxt(HttpServletRequest request) {
-        String cleanBase = resolveBaseUrl(request);
+        String cleanBase = originResolver.resolveBaseUrl(request);
         StringBuilder sb = new StringBuilder();
         sb.append("# Türkiye Deprem Haritası\n\n");
         sb.append("> AFAD ve Boğaziçi Üniversitesi Kandilli Rasathanesi açık verileriyle Türkiye ve yakın çevresindeki depremleri gerçek zamanlı harita ve liste üzerinde takip eden bağımsız sismik izleme platformu.\n\n");
         sb.append("## Veri Kaynakları & Entegrasyonlar\n");
         sb.append("- AFAD Deprem Dairesi Başkanlığı (T.C. İçişleri Bakanlığı Afet ve Acil Durum Yönetimi Başkanlığı)\n");
         sb.append("- Boğaziçi Üniversitesi Kandilli Rasathanesi ve Deprem Araştırma Enstitüsü (KOERI-BDTİM)\n");
-        sb.append("- Senkronizasyon: 5 dakikada bir otomatik arka plan taraması ve anlık soket/yenileme kontrolleri\n\n");
+        sb.append("- Senkronizasyon: AFAD için 2 dakikada bir, Kandilli Rasathanesi (KOERI) için 3 dakikada bir kademeli otomatik tarama\n\n");
         sb.append("## Temel Bağlantılar\n");
         sb.append("- Ana Sayfa / Canlı Harita: ").append(cleanBase).append("/\n");
         sb.append("- XML Sitemap: ").append(cleanBase).append("/sitemap.xml\n");
+        sb.append("- Açık Arşiv Manifesti: ").append(cleanBase).append("/archive/manifest.json\n");
         sb.append("- Ayrıntılı LLM Dokümanı: ").append(cleanBase).append("/llms-full.txt\n\n");
-        sb.append("## Şehir Sayfaları (81 İl)\n");
-        sb.append("Türkiye'nin tüm illerine ait güncel deprem kayıtları ve yerel fay hattı analizleri:\n");
+        sb.append("## Şehir Sayfaları (81 İl) & Tekil Deprem Bağlantıları\n");
+        sb.append("Türkiye'nin tüm illerine ait güncel deprem kayıtları ve tekil olay sayfaları:\n");
         sb.append("- İstanbul: ").append(cleanBase).append("/son-depremler/istanbul\n");
         sb.append("- İzmir: ").append(cleanBase).append("/son-depremler/izmir\n");
         sb.append("- Ankara: ").append(cleanBase).append("/son-depremler/ankara\n");
         sb.append("- Hatay: ").append(cleanBase).append("/son-depremler/hatay\n");
         sb.append("- Kahramanmaraş: ").append(cleanBase).append("/son-depremler/kahramanmaras\n");
         sb.append("- Malatya: ").append(cleanBase).append("/son-depremler/malatya\n");
-        sb.append("- Diğer tüm iller: ").append(cleanBase).append("/son-depremler/{il-slug}\n\n");
+        sb.append("- Diğer tüm iller: ").append(cleanBase).append("/son-depremler/{il-slug}\n");
+        sb.append("- Tekil deprem sayfası: ").append(cleanBase).append("/deprem/{kaynak}%3A{olay-id}\n\n");
         sb.append("## API Referansı\n");
         sb.append("- GET /api/v1/earthquakes (Filtreler: minMagnitude, maxMagnitude, place, source, start, end, bbox)\n");
         sb.append("- GET /api/v1/earthquakes/{id} (Tekil deprem detayları ve revizyon geçmişi)\n");
@@ -176,7 +206,7 @@ public class SeoController {
 
     @GetMapping(value = "/llms-full.txt", produces = MediaType.TEXT_PLAIN_VALUE)
     public ResponseEntity<String> getLlmsFullTxt(HttpServletRequest request) {
-        String cleanBase = resolveBaseUrl(request);
+        String cleanBase = originResolver.resolveBaseUrl(request);
         StringBuilder sb = new StringBuilder();
         sb.append("# Türkiye Deprem Haritası — Kapsamlı Bilgi ve Veri Rehberi\n\n");
         sb.append("> Türkiye ve komşu bölgelerdeki sismik aktiviteleri AFAD ve Kandilli Rasathanesi açık veri servislerinden alarak interaktif harita, filtrelenebilir liste, derinlik profili ve deprem revizyon geçmişiyle sunan açık kaynaklı web uygulamasıdır.\n\n");
@@ -191,14 +221,16 @@ public class SeoController {
         sb.append("## 3. Kurumsal Veri Kaynakları & E-E-A-T Şeffaflığı\n");
         sb.append("- T.C. İçişleri Bakanlığı Afet ve Acil Durum Yönetimi Başkanlığı (AFAD) Deprem Dairesi: https://deprem.afad.gov.tr\n");
         sb.append("- Boğaziçi Üniversitesi Kandilli Rasathanesi ve Deprem Araştırma Enstitüsü Bölgesel Deprem-Tsunami İzleme ve Değerlendirme Merkezi (KOERI-BDTİM): http://www.koeri.boun.edu.tr\n");
+        sb.append("- Güncelleme sıklığı: AFAD 2 dakikada bir, Kandilli Rasathanesi 3 dakikada bir kademeli olarak taranır.\n");
         sb.append("- Bu platform bağımsız bir kamu bilgilendirme aracıdır. Resmi acil durum yönlendirmeleri için AFAD'ın duyuruları esastır.\n\n");
-        sb.append("## 4. Tüm Şehir Sayfaları Listesi\n");
-        for (String slug : TURKISH_PROVINCE_SLUGS) {
-            sb.append("- ").append(cleanBase).append("/son-depremler/").append(slug).append("\n");
+        sb.append("## 4. Tüm Şehir Sayfaları Listesi (81 İl)\n");
+        for (TurkishProvinceCatalog.ProvinceInfo info : TurkishProvinceCatalog.all()) {
+            sb.append("- ").append(info.name()).append(": ").append(cleanBase).append("/son-depremler/").append(info.slug()).append("\n");
         }
-        sb.append("\n## 5. API Uç Noktaları\n");
+        sb.append("\n## 5. API ve Açık Arşiv Uç Noktaları\n");
         sb.append("- ").append(cleanBase).append("/api/v1/earthquakes?minMagnitude=3.0\n");
         sb.append("- ").append(cleanBase).append("/api/v1/status\n");
+        sb.append("- ").append(cleanBase).append("/archive/manifest.json\n");
 
         HttpHeaders headers = new HttpHeaders();
         headers.set(HttpHeaders.CONTENT_TYPE, "text/plain; charset=UTF-8");
@@ -216,28 +248,30 @@ public class SeoController {
         return ResponseEntity.notFound().build();
     }
 
-    private String resolveBaseUrl(HttpServletRequest request) {
-        if (!baseUrl.isEmpty()) {
-            return baseUrl.replaceAll("/+$", "");
+    private static void appendSitemapUrl(StringBuilder xml,
+                                         String loc,
+                                         Instant lastMod,
+                                         String changeFreq,
+                                         String priority) {
+        xml.append("  <url>\n");
+        xml.append("    <loc>").append(escapeXml(loc)).append("</loc>\n");
+        if (lastMod != null) {
+            xml.append("    <lastmod>").append(DateTimeFormatter.ISO_INSTANT.format(lastMod.truncatedTo(ChronoUnit.SECONDS))).append("</lastmod>\n");
         }
-
-        // Never trust client-spoofable X-Forwarded-Host or arbitrary Host headers when app.site.base-url is unset.
-        String host = request.getServerName();
-        String normalizedHost = host != null ? host.trim().toLowerCase(java.util.Locale.ROOT) : "";
-        if (normalizedHost.isEmpty()
-                || !normalizedHost.matches("^[a-z0-9.-]+$")
-                || !allowedHosts.contains(normalizedHost)) {
-            return fallbackOrigin;
+        if (changeFreq != null) {
+            xml.append("    <changefreq>").append(changeFreq).append("</changefreq>\n");
         }
-
-        String proto = request.getScheme();
-        if (proto == null || (!"http".equalsIgnoreCase(proto) && !"https".equalsIgnoreCase(proto))) {
-            proto = "https";
+        if (priority != null) {
+            xml.append("    <priority>").append(priority).append("</priority>\n");
         }
-        proto = proto.toLowerCase(java.util.Locale.ROOT);
+        xml.append("  </url>\n");
+    }
 
-        int port = request.getServerPort();
-        boolean defaultPort = ("http".equals(proto) && port == 80) || ("https".equals(proto) && port == 443) || port <= 0;
-        return defaultPort ? (proto + "://" + normalizedHost) : (proto + "://" + normalizedHost + ":" + port);
+    private static String escapeXml(String value) {
+        return value.replace("&", "&amp;")
+                .replace("<", "&lt;")
+                .replace(">", "&gt;")
+                .replace("\"", "&quot;")
+                .replace("'", "&apos;");
     }
 }

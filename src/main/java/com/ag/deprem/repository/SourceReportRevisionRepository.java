@@ -61,4 +61,13 @@ public interface SourceReportRevisionRepository extends JpaRepository<SourceRepo
 
     @Query("SELECT r FROM SourceReportRevision r JOIN FETCH r.sourceReport WHERE r.id = r.sourceReport.currentRevisionId AND r.occurredAt < :cutoff ORDER BY r.occurredAt ASC")
     List<SourceReportRevision> findCurrentRevisionsOccurredBefore(@Param("cutoff") Instant cutoff);
+
+    @EntityGraph(attributePaths = "sourceReport")
+    @Query("SELECT r FROM SourceReportRevision r WHERE r.id = r.sourceReport.currentRevisionId AND r.occurredAt >= :since AND r.magnitudeValue >= :minMagnitude ORDER BY r.occurredAt DESC, r.id ASC")
+    List<SourceReportRevision> findRecentSignificantForSitemap(@Param("since") Instant since,
+                                                               @Param("minMagnitude") double minMagnitude,
+                                                               Pageable pageable);
+
+    @Query("SELECT r.occurredAt, r.province, r.locationText FROM SourceReportRevision r WHERE r.id = r.sourceReport.currentRevisionId AND r.occurredAt >= :since ORDER BY r.occurredAt DESC")
+    List<Object[]> findRecentCurrentOccurredAtAndLocation(@Param("since") Instant since, Pageable pageable);
 }

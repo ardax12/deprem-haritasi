@@ -74,7 +74,10 @@ class IngestionServiceTest {
             significantEvent.setMagnitude("4.1");
             assertEquals(1, ingestionService.ingestAfadEvents(samples).getUpdated());
 
-            verify(indexNowService).submitUrls(List.of("/?event=afad:" + significantEvent.getEventId()));
+            verify(indexNowService).submitUrls(List.of(
+                    "/deprem/afad%3A" + significantEvent.getEventId(),
+                    "/son-depremler/adana"
+            ));
             verifyNoMoreInteractions(indexNowService);
         } finally {
             reportRepository.deleteAll();

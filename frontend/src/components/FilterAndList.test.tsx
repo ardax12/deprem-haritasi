@@ -162,6 +162,38 @@ describe('EarthquakeList', () => {
     fireEvent.keyDown(secondCardBtn as HTMLButtonElement, { key: ' ' });
     expect(onOpenDetail).toHaveBeenCalledWith(items[1]);
   });
+
+  it('exposes crawlable /deprem/:id event permalinks and all 81 /son-depremler/:slug links in the DOM', () => {
+    const items = [makeItem({ id: 'afad:777', place: 'Silivri (İstanbul)' })];
+    const onOpenDetail = vi.fn();
+    const onSelectProvinceSlug = vi.fn();
+
+    const { container } = render(
+      <EarthquakeList
+        items={items}
+        selectedItem={null}
+        onSelect={vi.fn()}
+        onOpenDetail={onOpenDetail}
+        onSelectProvinceSlug={onSelectProvinceSlug}
+        activeProvinceSlug="istanbul"
+        loading={false}
+      />
+    );
+
+    const detailLink = container.querySelector<HTMLAnchorElement>('a.btn-card-detail');
+    expect(detailLink).not.toBeNull();
+    expect(detailLink?.getAttribute('href')).toBe('/deprem/afad%3A777');
+    fireEvent.click(detailLink as HTMLAnchorElement);
+    expect(onOpenDetail).toHaveBeenCalledWith(items[0]);
+
+    const provinceLinks = container.querySelectorAll<HTMLAnchorElement>('.province-seo-link');
+    expect(provinceLinks).toHaveLength(81);
+
+    const izmirLink = container.querySelector<HTMLAnchorElement>('a[href="/son-depremler/izmir"]');
+    expect(izmirLink).not.toBeNull();
+    fireEvent.click(izmirLink as HTMLAnchorElement);
+    expect(onSelectProvinceSlug).toHaveBeenCalledWith('izmir');
+  });
 });
 
 describe('InfoModal', () => {

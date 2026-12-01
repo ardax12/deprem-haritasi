@@ -644,6 +644,12 @@ export function App() {
     }
   }, []);
 
+  const handleSelectProvinceSlug = useCallback((slug: string) => {
+    const matched = findProvinceBySlug(slug);
+    if (!matched) return;
+    handleFilterChange({ place: matched.name });
+  }, [handleFilterChange]);
+
   // Sync non-default filters, view mode, and tier selection to URL query params for bookmarking/sharing
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -862,6 +868,8 @@ export function App() {
         isInstallable={!!installPrompt}
         onInstall={handleInstallApp}
         nowMs={nowMs}
+        activeProvinceName={activeProvince?.name}
+        onNavigateHome={handleFilterReset}
       />
 
       {!isOnline && (
@@ -1013,6 +1021,8 @@ export function App() {
             showViewModeToggle={isAllSources}
             activeTier={activeTier}
             onSelectTier={setActiveTier}
+            activeProvinceSlug={activeProvince?.slug}
+            onSelectProvinceSlug={handleSelectProvinceSlug}
           />
         </div>
       </main>

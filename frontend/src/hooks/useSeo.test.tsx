@@ -39,17 +39,27 @@ describe('useSeo', () => {
     window.history.replaceState({}, '', '/');
   });
 
-  it('preserves /deprem/:id as canonical and og:url on event permalinks', () => {
+  it('preserves /deprem/:id as canonical, og:url, twitter:url, hreflang, and emits WebPage JSON-LD without Event', () => {
     window.history.replaceState({}, '', '/deprem/afad%3A54321');
     render(<SeoHarness activeItem={SAMPLE_EVENT} />);
 
     const expectedUrl = `${window.location.origin}/deprem/afad%3A54321`;
     expect(document.querySelector('link[rel="canonical"]')).toHaveAttribute('href', expectedUrl);
+    expect(document.querySelector('link[rel="alternate"][hreflang="tr"]')).toHaveAttribute('href', expectedUrl);
     expect(document.querySelector('meta[property="og:url"]')).toHaveAttribute('content', expectedUrl);
+    expect(document.querySelector('meta[property="og:type"]')).toHaveAttribute('content', 'article');
+    expect(document.querySelector('meta[name="twitter:url"]')).toHaveAttribute('content', expectedUrl);
+    expect(document.querySelector('meta[name="twitter:title"]')?.getAttribute('content')).toContain('4.7');
     expect(document.title).toContain('4.7');
+
+    const schemaRaw = document.getElementById('schema-org-seo')?.textContent ?? '{}';
+    const parsed = JSON.parse(schemaRaw) as { '@graph': Array<{ '@type': string }> };
+    const types = parsed['@graph'].map((node) => node['@type']);
+    expect(types).toContain('WebPage');
+    expect(types).not.toContain('Event');
   });
 
-  it('keeps homepage canonical on /?event= modal routes while keeping homepage title when no modal is open', () => {
+  it('keeps homepage canonical on /?event= modal routes and emits Dataset + FAQPage on homepage', () => {
     window.history.replaceState({}, '', '/?event=afad%3A54321');
     render(<SeoHarness activeItem={SAMPLE_EVENT} />);
 
@@ -60,14 +70,19 @@ describe('useSeo', () => {
     window.history.replaceState({}, '', '/');
     render(<SeoHarness activeItem={null} />);
     expect(document.title).toContain('Türkiye Deprem İzleme');
+    const schemaRaw = document.getElementById('schema-org-seo')?.textContent ?? '{}';
+    expect(schemaRaw).toContain('"@type":"Dataset"');
+    expect(schemaRaw).toContain('2 dakikada bir');
   });
 
-  it('sets province canonical URL on /son-depremler/:slug routes', () => {
+  it('sets province canonical URL and CollectionPage schema on /son-depremler/:slug routes', () => {
     window.history.replaceState({}, '', '/son-depremler/izmir');
     render(<SeoHarness provinceName="İzmir" activeItem={null} />);
 
     const expectedUrl = `${window.location.origin}/son-depremler/izmir`;
     expect(document.querySelector('link[rel="canonical"]')).toHaveAttribute('href', expectedUrl);
     expect(document.querySelector('meta[property="og:url"]')).toHaveAttribute('content', expectedUrl);
+    expect(document.querySelector('meta[name="twitter:url"]')).toHaveAttribute('content', expectedUrl);
+    expect(document.getElementById('schema-org-seo')?.textContent).toContain('"@type":"CollectionPage"');
   });
 });

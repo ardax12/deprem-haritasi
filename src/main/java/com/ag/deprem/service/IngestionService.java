@@ -167,7 +167,7 @@ public class IngestionService {
         IngestionSummary summary = new IngestionSummary();
         Instant now = Instant.now();
         Map<UUID, Runnable> matchingActions = new LinkedHashMap<>();
-        List<String> notifiableUrls = new ArrayList<>();
+        Set<String> notifiableUrls = new LinkedHashSet<>();
 
         // Batch-load existing SourceReports and their active SourceReportRevisions
         Set<String> candidateEventIds = new LinkedHashSet<>();
@@ -244,8 +244,11 @@ public class IngestionService {
                 matchingActions.put(report.getId(),
                         () -> matchingService.evaluateMatchesForReport(report, revision));
                 if (revision.getMagnitudeValue() != null && revision.getMagnitudeValue() >= indexNowMinMagnitude) {
-                    notifiableUrls.add("/?event=" + report.getSource().toLowerCase(Locale.ROOT)
-                            + ":" + report.getSourceEventId());
+                    String canonicalEventId = report.getSource().toLowerCase(Locale.ROOT)
+                            + ":" + report.getSourceEventId();
+                    notifiableUrls.add("/deprem/" + TurkishProvinceCatalog.encodeEventPathSegment(canonicalEventId));
+                    TurkishProvinceCatalog.findByLocation(revision.getProvince(), revision.getLocationText())
+                            .ifPresent(p -> notifiableUrls.add("/son-depremler/" + p.slug()));
                 }
             } else {
                 SourceReportRevision latestRev = latestRevisionByReportId.get(existing.getId());
@@ -304,7 +307,7 @@ public class IngestionService {
                     cacheEvictionService.evictAllEarthquakeCaches();
                 }
                 if (!notifiableUrls.isEmpty()) {
-                    indexNowService.submitUrls(notifiableUrls);
+                    indexNowService.submitUrls(new ArrayList<>(notifiableUrls));
                 }
             };
 

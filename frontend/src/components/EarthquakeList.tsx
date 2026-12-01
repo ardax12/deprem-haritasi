@@ -16,6 +16,7 @@ import {
   formatTsiWithUtc,
   getMagClass
 } from '../utils/formatters';
+import { TURKISH_PROVINCES } from '../data/provinces';
 import { ActivitySummaryStrip } from './ActivitySummaryStrip';
 import {
   IconAlertTriangle,
@@ -51,6 +52,8 @@ interface EarthquakeListProps {
   showViewModeToggle?: boolean;
   activeTier?: MagnitudeTierFilter;
   onSelectTier?: (tier: MagnitudeTierFilter) => void;
+  activeProvinceSlug?: string | null;
+  onSelectProvinceSlug?: (slug: string) => void;
 }
 
 interface EarthquakeCardItemProps {
@@ -181,20 +184,66 @@ const EarthquakeCardItem = React.memo<EarthquakeCardItemProps>(({
         </div>
       </button>
 
-      <button
-        type="button"
+      <a
+        href={`/deprem/${encodeURIComponent(item.id)}`}
         className="btn-card-detail"
-        onClick={() => onOpenDetail(item)}
+        onClick={(e) => {
+          if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.button === 0) {
+            e.preventDefault();
+            onOpenDetail(item);
+          }
+        }}
         title="Deprem detaylarını aç"
         aria-label={`${loc.displayTitle} deprem detaylarını aç, büyüklük ${magDisplay}${magType && magVal !== null && magVal !== undefined ? ` ${magType}` : ''}`}
       >
         <IconChevronRight size={16} />
-      </button>
+      </a>
     </article>
   );
 });
 
 EarthquakeCardItem.displayName = 'EarthquakeCardItem';
+
+const ProvinceDirectoryNav: React.FC<{
+  activeProvinceSlug?: string | null;
+  onSelectProvinceSlug?: (slug: string) => void;
+}> = React.memo(({ activeProvinceSlug, onSelectProvinceSlug }) => (
+  <details className="province-seo-directory">
+    <summary className="province-seo-summary">
+      İllere Göre Son Depremler (81 İl)
+    </summary>
+    <nav className="province-seo-grid" aria-label="81 İl Son Depremler Dizini">
+      {TURKISH_PROVINCES.map((province) => {
+        const isCurrent = activeProvinceSlug === province.slug;
+        return (
+          <a
+            key={province.slug}
+            href={`/son-depremler/${province.slug}`}
+            className={`province-seo-link ${isCurrent ? 'active' : ''}`}
+            aria-current={isCurrent ? 'page' : undefined}
+            onClick={(e) => {
+              if (
+                onSelectProvinceSlug &&
+                !e.metaKey &&
+                !e.ctrlKey &&
+                !e.shiftKey &&
+                !e.altKey &&
+                e.button === 0
+              ) {
+                e.preventDefault();
+                onSelectProvinceSlug(province.slug);
+              }
+            }}
+          >
+            {province.name}
+          </a>
+        );
+      })}
+    </nav>
+  </details>
+));
+
+ProvinceDirectoryNav.displayName = 'ProvinceDirectoryNav';
 
 export const EarthquakeList: React.FC<EarthquakeListProps> = ({
   items,
@@ -219,7 +268,9 @@ export const EarthquakeList: React.FC<EarthquakeListProps> = ({
   onViewModeChange,
   showViewModeToggle = false,
   activeTier = null,
-  onSelectTier
+  onSelectTier,
+  activeProvinceSlug,
+  onSelectProvinceSlug
 }) => {
   const scrollAreaRef = useRef<HTMLDivElement>(null);
 
@@ -291,6 +342,10 @@ export const EarthquakeList: React.FC<EarthquakeListProps> = ({
           <h3>Kayıt Bulunamadı</h3>
           <p>Belirttiğiniz filtre kriterlerine uygun bir deprem kaydı bulunamadı. Filtreleri genişleterek tekrar deneyin.</p>
         </div>
+        <ProvinceDirectoryNav
+          activeProvinceSlug={activeProvinceSlug}
+          onSelectProvinceSlug={onSelectProvinceSlug}
+        />
       </div>
     );
   }
@@ -393,6 +448,11 @@ export const EarthquakeList: React.FC<EarthquakeListProps> = ({
             </button>
           </div>
         )}
+
+        <ProvinceDirectoryNav
+          activeProvinceSlug={activeProvinceSlug}
+          onSelectProvinceSlug={onSelectProvinceSlug}
+        />
       </div>
     </div>
   );

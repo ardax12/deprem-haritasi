@@ -23,6 +23,8 @@ interface HeaderProps {
   onInstall?: () => void;
   isOnline?: boolean;
   nowMs?: number;
+  activeProvinceName?: string | null;
+  onNavigateHome?: () => void;
 }
 
 type EffectiveFreshness = 'offline' | 'connecting' | 'current' | 'delayed' | 'stale';
@@ -81,7 +83,9 @@ export const Header: React.FC<HeaderProps> = ({
   isInstallable,
   onInstall,
   isOnline = true,
-  nowMs
+  nowMs,
+  activeProvinceName,
+  onNavigateHome
 }) => {
   const [disclaimerCompact, setDisclaimerCompact] = useState<boolean>(() => {
     try {
@@ -275,7 +279,32 @@ export const Header: React.FC<HeaderProps> = ({
             <IconSeismicLogo size={18} />
           </div>
           <div className="header-title-inline">
-            <h1 className="header-title">Türkiye Deprem İzleme Haritası</h1>
+            <h1 className="header-title">
+              {activeProvinceName ? (
+                <a
+                  href="/"
+                  className="header-title-link"
+                  title="Tüm Türkiye deprem haritasına dön"
+                  onClick={(e) => {
+                    if (
+                      onNavigateHome &&
+                      !e.metaKey &&
+                      !e.ctrlKey &&
+                      !e.shiftKey &&
+                      !e.altKey &&
+                      e.button === 0
+                    ) {
+                      e.preventDefault();
+                      onNavigateHome();
+                    }
+                  }}
+                >
+                  {activeProvinceName} Son Depremler
+                </a>
+              ) : (
+                'Türkiye Deprem İzleme Haritası'
+              )}
+            </h1>
             <span className="header-count-pill tabular-nums" title={countTitle ?? 'Listelenen deprem kaydı sayısı'}>
               {countDisplay}
             </span>

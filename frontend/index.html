@@ -4,10 +4,13 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <title>Türkiye Deprem Haritası ve Canlı Depremler | AFAD ve Kandilli Verileri</title>
-    <meta name="description" content="AFAD ve Kandilli Rasathanesi verileriyle Türkiye ve yakın çevresindeki güncel depremleri interaktif harita ve anlık liste üzerinden takip edin." />
+    <title>Türkiye Deprem Haritası ve Canlı Son Depremler | AFAD ve Kandilli Verileri</title>
+    <meta name="description" content="AFAD ve Boğaziçi Üniversitesi Kandilli Rasathanesi açık verileriyle Türkiye ve yakın çevresindeki güncel depremleri canlı harita, odak derinliği, büyüklük ve revizyon geçmişiyle izleyin." />
+    <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1" />
     <meta name="application-name" content="Türkiye Deprem Haritası" />
     <link rel="canonical" href="https://depremharitasi.net/" />
+    <link rel="alternate" hreflang="tr" href="https://depremharitasi.net/" />
+    <link rel="alternate" hreflang="x-default" href="https://depremharitasi.net/" />
     <meta name="google-site-verification" content="CSnQCU3gdnKzXqpKtYOWanhazXvf1edBlyhOJ1RxZxI" />
 
     <!-- Open Graph / Facebook -->
@@ -15,20 +18,21 @@
     <meta property="og:site_name" content="Türkiye Deprem Haritası" />
     <meta property="og:locale" content="tr_TR" />
     <meta property="og:url" content="https://depremharitasi.net/" />
-    <meta property="og:title" content="Türkiye Deprem Haritası ve Canlı Depremler | AFAD ve Kandilli Verileri" />
-    <meta property="og:description" content="AFAD ve Kandilli Rasathanesi verileriyle Türkiye ve yakın çevresindeki güncel depremleri interaktif harita ve anlık liste üzerinden takip edin." />
+    <meta property="og:title" content="Türkiye Deprem Haritası ve Canlı Son Depremler | AFAD ve Kandilli Verileri" />
+    <meta property="og:description" content="AFAD ve Boğaziçi Üniversitesi Kandilli Rasathanesi açık verileriyle Türkiye ve yakın çevresindeki güncel depremleri canlı harita, odak derinliği, büyüklük ve revizyon geçmişiyle izleyin." />
     <meta property="og:image" content="https://depremharitasi.net/seo/deprem-haritasi-og.png" />
+    <meta property="og:image:type" content="image/png" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
-    <meta property="og:image:alt" content="Türkiye Deprem Haritası ve Canlı Depremler | AFAD ve Kandilli Verileri" />
+    <meta property="og:image:alt" content="Türkiye Deprem Haritası ve Canlı Son Depremler | AFAD ve Kandilli Verileri" />
 
     <!-- Twitter -->
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:url" content="https://depremharitasi.net/" />
-    <meta name="twitter:title" content="Türkiye Deprem Haritası ve Canlı Depremler | AFAD ve Kandilli Verileri" />
-    <meta name="twitter:description" content="AFAD ve Kandilli Rasathanesi verileriyle Türkiye ve yakın çevresindeki güncel depremleri interaktif harita ve anlık liste üzerinden takip edin." />
+    <meta name="twitter:title" content="Türkiye Deprem Haritası ve Canlı Son Depremler | AFAD ve Kandilli Verileri" />
+    <meta name="twitter:description" content="AFAD ve Boğaziçi Üniversitesi Kandilli Rasathanesi açık verileriyle Türkiye ve yakın çevresindeki güncel depremleri canlı harita, odak derinliği, büyüklük ve revizyon geçmişiyle izleyin." />
     <meta name="twitter:image" content="https://depremharitasi.net/seo/deprem-haritasi-og.png" />
-    <meta name="twitter:image:alt" content="Türkiye Deprem Haritası ve Canlı Depremler | AFAD ve Kandilli Verileri" />
+    <meta name="twitter:image:alt" content="Türkiye Deprem Haritası ve Canlı Son Depremler | AFAD ve Kandilli Verileri" />
 
     <meta name="theme-color" content="#0f172a" />
     <meta name="mobile-web-app-capable" content="yes" />
@@ -45,6 +49,16 @@
       "@context": "https://schema.org",
       "@graph": [
         {
+          "@type": "Organization",
+          "@id": "https://depremharitasi.net/#organization",
+          "name": "Türkiye Deprem Haritası",
+          "url": "https://depremharitasi.net/",
+          "logo": {
+            "@type": "ImageObject",
+            "url": "https://depremharitasi.net/icons/icon-512.png"
+          }
+        },
+        {
           "@type": "WebApplication",
           "@id": "https://depremharitasi.net/#webapp",
           "name": "Türkiye Deprem Haritası",
@@ -53,7 +67,7 @@
           "description": "AFAD ve Kandilli Rasathanesi (KOERI-BDTİM) açık verileriyle Türkiye ve yakın çevresindeki güncel depremleri harita ve liste üzerinden takip edin.",
           "applicationCategory": "UtilitiesApplication",
           "operatingSystem": "All",
-          "inLanguage": "tr",
+          "inLanguage": "tr-TR",
           "offers": {
             "@type": "Offer",
             "price": "0",
@@ -71,7 +85,33 @@
             "Türkiye Canlı Deprem İzleme",
             "AFAD ve Kandilli Deprem Haritası"
           ],
-          "inLanguage": "tr"
+          "inLanguage": "tr-TR",
+          "publisher": {
+            "@id": "https://depremharitasi.net/#organization"
+          }
+        },
+        {
+          "@type": "Dataset",
+          "@id": "https://depremharitasi.net/#dataset",
+          "name": "Türkiye Güncel Deprem Kataloğu (AFAD & Kandilli Rasathanesi)",
+          "description": "AFAD Deprem Dairesi ve Boğaziçi Üniversitesi Kandilli Rasathanesi açık bültenlerinden derlenen Türkiye ve çevresi güncel deprem kayıtları, büyüklük ölçekleri, odak derinlikleri ve revizyon geçmişi.",
+          "url": "https://depremharitasi.net/",
+          "inLanguage": "tr-TR",
+          "isAccessibleForFree": true,
+          "creator": {
+            "@id": "https://depremharitasi.net/#organization"
+          },
+          "spatialCoverage": {
+            "@type": "Place",
+            "name": "Türkiye"
+          },
+          "distribution": [
+            {
+              "@type": "DataDownload",
+              "encodingFormat": "application/json",
+              "contentUrl": "https://depremharitasi.net/archive/manifest.json"
+            }
+          ]
         },
         {
           "@type": "FAQPage",
@@ -106,7 +146,7 @@
               "name": "Deprem haritası verileri ne sıklıkla güncellenir?",
               "acceptedAnswer": {
                 "@type": "Answer",
-                "text": "Uygulama arka planda 5 dakikada bir otomatik olarak güncellenir. Ayrıca kullanıcılar arayüzdeki 'Yenile' butonunu kullanarak istedikleri an en güncel sarsıntıları sorgulayabilir."
+                "text": "Arka planda AFAD verileri 2 dakikada bir, Kandilli Rasathanesi verileri ise 3 dakikada bir otomatik olarak güncellenir. Ayrıca kullanıcılar arayüzdeki 'Yenile' butonunu kullanarak istedikleri an en güncel sarsıntıları sorgulayabilir."
               }
             },
             {
@@ -209,7 +249,7 @@
         <div style="display: flex; align-items: center; justify-content: center; padding: 24px; color: #94a3b8; font-size: 0.875rem;">
           <span>Harita bileşenleri yükleniyor...</span>
         </div>
-      </div>
+      </div><span id="crawler-fallback-end" hidden></span>
     </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
