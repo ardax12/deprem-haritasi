@@ -9,10 +9,13 @@ import tools.jackson.databind.ObjectMapper;
 
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -102,6 +105,101 @@ class AfadApiClientTest {
         assertEquals(1, redirectHits.get());
         assertEquals(0, targetHits.get());
         assertTrue(ex.getMessage().contains("redirect"));
+    }
+
+    @Test
+    void fetchEventsFollowsAllowlistedRedirectAndPreservesQueryEncoding() {
+        AtomicInteger redirectHits = new AtomicInteger(0);
+        AtomicInteger targetHits = new AtomicInteger(0);
+        AtomicReference<String> receivedRawQuery = new AtomicReference<>();
+
+        server.createContext("/legacy", exchange -> {
+            redirectHits.incrementAndGet();
+            String query = exchange.getRequestURI().getRawQuery();
+            exchange.getResponseHeaders().add("Location", baseUrl + "/apigateway/filter?" + query);
+            exchange.sendResponseHeaders(302, -1);
+            exchange.close();
+        });
+        server.createContext("/apigateway/filter", exchange -> {
+            targetHits.incrementAndGet();
+            receivedRawQuery.set(exchange.getRequestURI().getRawQuery());
+            byte[] body = """
+                    [{"eventID":"736029","location":"Sivrice (Elazığ)","latitude":"38.46","longitude":"39.28","depth":"6.96","type":"ML","magnitude":"2.1","date":"2026-12-02T10:28:37"}]
+                    """.getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "application/json;charset=utf-8");
+            exchange.sendResponseHeaders(200, body.length);
+            try (OutputStream os = exchange.getResponseBody()) {
+                os.write(body);
+            }
+        });
+
+        AfadApiClient client = new AfadApiClient(
+                baseUrl + "/legacy", objectMapper, 2000, 2000, 1024 * 1024, 0L,
+                Set.of("127.0.0.1"), false);
+
+        List<AfadRawEventDto> events = client.fetchEvents(
+                Instant.parse("2026-12-01T12:00:00Z"),
+                Instant.parse("2026-12-02T12:00:00Z")
+        );
+
+        assertEquals(1, redirectHits.get());
+        assertEquals(1, targetHits.get());
+        assertEquals(1, events.size());
+        assertEquals("736029", events.get(0).getEventId());
+        assertTrue(receivedRawQuery.get().contains("start=2026-12-01%2012:00:00"));
+        assertTrue(!receivedRawQuery.get().contains("%2520"), "Redirected query must not be double-encoded");
+    }
+
+    @Test
+    void fetchEventsFailsFastWhenRedirectLoopExceedsMaximumHops() {
+        AtomicInteger hits = new AtomicInteger(0);
+        server.createContext("/loop", exchange -> {
+            hits.incrementAndGet();
+            exchange.getResponseHeaders().add("Location", baseUrl + "/loop");
+            exchange.sendResponseHeaders(302, -1);
+            exchange.close();
+        });
+
+        AfadApiClient client = new AfadApiClient(
+                baseUrl + "/loop", objectMapper, 2000, 2000, 1024 * 1024, 0L,
+                Set.of("127.0.0.1"), false);
+
+        AfadApiClient.AfadApiException ex = assertThrows(AfadApiClient.AfadApiException.class, () ->
+                client.fetchEvents(Instant.parse("2026-12-01T12:00:00Z"), Instant.parse("2026-12-02T12:00:00Z"))
+        );
+
+        assertEquals(AfadApiClient.MAX_REDIRECTS + 1, hits.get());
+        assertTrue(ex.getMessage().contains("exceeded maximum HTTP redirects"));
+    }
+
+    @Test
+    void resolveAllowedRedirectAllowsAfadSubdomainsAndBlocksUnsafeTargets() {
+        AfadApiClient client = new AfadApiClient(
+                "https://deprem.afad.gov.tr/apiv2/event/filter",
+                "afad.gov.tr",
+                objectMapper
+        );
+        URI current = URI.create("https://deprem.afad.gov.tr/apiv2/event/filter?start=2026-12-01%2012:00:00&end=2026-12-02%2012:00:00");
+
+        URI resolved = client.resolveAllowedRedirect(
+                current,
+                "https://servisnet.afad.gov.tr/apigateway/deprem/apiv2/event/filter?start=2026-12-01%2012%3A00%3A00&end=2026-12-02%2012%3A00%3A00"
+        );
+        assertEquals("servisnet.afad.gov.tr", resolved.getHost());
+        assertEquals("https", resolved.getScheme());
+
+        assertThrows(RuntimeException.class, () ->
+                client.resolveAllowedRedirect(current, "http://servisnet.afad.gov.tr/apigateway/deprem/apiv2/event/filter"));
+        assertThrows(RuntimeException.class, () ->
+                client.resolveAllowedRedirect(current, "https://evilafad.gov.tr/apiv2/event/filter"));
+        assertThrows(RuntimeException.class, () ->
+                client.resolveAllowedRedirect(current, "https://example.com/apiv2/event/filter"));
+        assertThrows(RuntimeException.class, () ->
+                client.resolveAllowedRedirect(current, "http://169.254.169.254/latest/meta-data/"));
+        assertThrows(RuntimeException.class, () ->
+                client.resolveAllowedRedirect(current, "https://deprem.afad.gov.tr@evil.example/apiv2"));
+        assertThrows(RuntimeException.class, () ->
+                client.resolveAllowedRedirect(current, "   "));
     }
 
     @Test
